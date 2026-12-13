@@ -191,8 +191,13 @@ shared/            主进程与渲染层共享类型 / zod schema / 默认值
 tests/unit/        Vitest 单元测试
 tests/e2e/         Playwright Electron 测试
 scripts/           图标生成、只读校验、截图工具
+docs/dev/          开发记录、版本发布记录、任务存档
 build/             应用图标
 ```
+
+## 开发文档
+
+开发记录、版本发布记录和阶段性存档统一放在 [docs/dev/](docs/dev/README.md)，文件命名规范为 `YYYY-MM-DD-vX.Y.Z-<type>.md`。
 
 ## 当前不做
 
