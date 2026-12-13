@@ -1,0 +1,54 @@
+{
+  "name": "bookmarkwall",
+  "version": "0.1.0",
+  "private": true,
+  "description": "书签墙 — 本地多浏览器书签可视化桌面应用",
+  "main": "./out/main/index.js",
+  "author": "BookmarkWall",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "build": "npm run typecheck && electron-vite build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
+    "verify:readonly": "node scripts/verify-readonly.mjs",
+    "readonly:record": "node scripts/verify-readonly.mjs record",
+    "screenshot": "node scripts/demo-screenshot.mjs",
+    "dist": "npm run build && electron-builder --win",
+    "dist:portable": "npm run build && electron-builder --win portable",
+    "dist:dir": "npm run build && electron-builder --win --dir",
+    "postinstall": "node node_modules/electron/install.js"
+  },
+  "keywords": [
+    "bookmarks",
+    "electron",
+    "desktop",
+    "chromium"
+  ],
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "eslint": "^10.17.0",
+    "lucide-react": "^1.91.0",
+    "prettier": "^3.10.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

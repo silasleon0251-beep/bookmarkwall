@@ -1,0 +1,267 @@
+import { useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import type { BookmarkItem, Density, HealthInfo, SourceInfo } from '@shared/types'
+import { useSortable } from '@dnd-kit/sortable'
+import { AlertTriangle, ExternalLink, GripVertical, Image, Info, Loader2, Pin, Sparkles } from 'lucide-react'
+import { hueOf, initialOf, shortDomain } from '../lib/format'
+import { sourceColor } from '@shared/defaults'
+
+interface BookmarkCardProps {
+  item: BookmarkItem
+  shot?: string
+  shotStatus?: 'queued' | 'failed'
+  sourceMap: Map<string, SourceInfo>
+  health?: HealthInfo
+  density: Density
+  dragEnabled: boolean
+  hoverPreview: boolean
+  offline: boolean
+  onOpen: (item: BookmarkItem) => void
+  onSelect: (item: BookmarkItem) => void
+  onUpdate: (key: string, patch: Partial<BookmarkItem['local']>) => void
+  onScreenshot: (item: BookmarkItem, force?: boolean) => void
+}
+
+type CardStyle = CSSProperties & { '--hue': string }
+
+export default function BookmarkCard({
+  item,
+  shot,
+  shotStatus,
+  sourceMap,
+  health,
+  density,
+  dragEnabled,
+  hoverPreview,
+  offline,
+  onOpen,
+  onSelect,
+  onUpdate,
+  onScreenshot
+}: BookmarkCardProps): JSX.Element {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: item.key,
+    disabled: !dragEnabled
+  })
+  const [faviconFailed, setFaviconFailed] = useState(false)
+  const [coverFailed, setCoverFailed] = useState(false)
+  const [hovering, setHovering] = useState(false)
+  const requested = useRef(false)
+
+  useEffect(() => {
+    setFaviconFailed(false)
+    setCoverFailed(false)
+    requested.current = false
+  }, [item.key, item.domain, shot, item.local.cover])
+
+  useEffect(() => {
+    if (!hovering || !hoverPreview || shot || shotStatus || requested.current || offline) return
+    if (!/^https?:/i.test(item.url)) return
+    const timer = setTimeout(() => {
+      requested.current = true
+      onScreenshot(item)
+    }, 1200)
+    return () => clearTimeout(timer)
+  }, [hovering, hoverPreview, shot, shotStatus, offline, item, onScreenshot])
+
+  const sources = item.sourceIds
+    .map((id) => sourceMap.get(id))
+    .filter((source): source is SourceInfo => Boolean(source))
+  const primary = item.entries[0]
+  const folder = primary ? primary.folderPath.join(' / ') : ''
+  const hue = hueOf(item.domain || item.key)
+  const style: CardStyle = {
+    '--hue': String(hue),
+    transform: transform
+      ? `translate3d(${transform.x}px, ${transform.y}px, 0) scaleX(${transform.scaleX}) scaleY(${transform.scaleY})`
+      : undefined,
+    transition
+  }
+
+  const coverSrc = shot ?? (item.local.cover ? `media://cover/${encodeURIComponent(item.local.cover)}` : null)
+  const showCover = Boolean(coverSrc) && !coverFailed
+  const healthTone =
+    health?.status === 'dead' ? 'dead' : health?.status === 'unreachable' ? 'warn' : health?.status === 'blocked' ? 'blocked' : ''
+
+  return (
+    <article
+      ref={setNodeRef}
+      style={style}
+      data-card-key={item.key}
+      tabIndex={0}
+      className={`bookmark-card ${density} ${isDragging ? 'dragging' : ''}`}
+      onClick={() => {
+        if (!isDragging) onOpen(item)
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        onSelect(item)
+      }}
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      aria-label={`${item.title}，${item.domain}`}
+    >
+      <div className="card-cover">
+        {showCover ? (
+          <img
+            className="cover-image"
+            src={coverSrc ?? ''}
+            alt=""
+            loading="lazy"
+            draggable={false}
+            onError={() => setCoverFailed(true)}
+          />
+        ) : (
+          <div className="cover-fallback">
+            <div className="favicon-badge">
+              <span className="letter-avatar">{initialOf(item.domain)}</span>
+              {!faviconFailed && (
+                <img
+                  className="favicon-corner"
+                  src={`media://favicon/${encodeURIComponent(item.domain)}`}
+                  alt=""
+                  loading="lazy"
+                  draggable={false}
+                  onError={() => setFaviconFailed(true)}
+                />
+              )}
+            </div>
+            <span className="cover-domain">{shortDomain(item.domain) || '本地文件'}</span>
+          </div>
+        )}
+
+        <div className="cover-shade" />
+
+        <div className="card-top-actions">
+          {dragEnabled && (
+            <button
+              type="button"
+              className="card-action drag-handle"
+              title="拖拽排序"
+              onClick={(event) => event.stopPropagation()}
+              {...attributes}
+              {...listeners}
+            >
+              <GripVertical size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`card-action ${item.local.pinned ? 'on' : ''}`}
+            title={item.local.pinned ? '取消置顶' : '置顶'}
+            onClick={(event) => {
+              event.stopPropagation()
+              onUpdate(item.key, { pinned: !item.local.pinned })
+            }}
+          >
+            <Pin size={14} />
+          </button>
+          <button
+            type="button"
+            className="card-action"
+            title="详情与标签"
+            onClick={(event) => {
+              event.stopPropagation()
+              onSelect(item)
+            }}
+          >
+            <Info size={14} />
+          </button>
+          <button
+            type="button"
+            className="card-action"
+            title="用默认浏览器打开"
+            onClick={(event) => {
+              event.stopPropagation()
+              onOpen(item)
+            }}
+          >
+            <ExternalLink size={14} />
+          </button>
+        </div>
+
+        {item.local.ai && (
+          <span className={`ai-badge ${item.local.ai.applied ? 'applied' : ''}`} title={item.local.ai.summary || item.local.ai.category}>
+            <Sparkles size={11} />
+            {item.local.ai.applied ? item.local.ai.category : 'AI 建议'}
+          </span>
+        )}
+
+        {shotStatus === 'queued' && (
+          <div className="cover-status">
+            <Loader2 size={18} className="spin" />
+            <span>生成预览…</span>
+          </div>
+        )}
+        {shotStatus === 'failed' && (
+          <button
+            type="button"
+            className="cover-status as-button"
+            onClick={(event) => {
+              event.stopPropagation()
+              onScreenshot(item, true)
+            }}
+          >
+            <Image size={16} />
+            <span>预览失败，重试</span>
+          </button>
+        )}
+        {!shot && !shotStatus && hovering && !offline && /^https?:/i.test(item.url) && (
+          <button
+            type="button"
+            className="cover-preview-button"
+            onClick={(event) => {
+              event.stopPropagation()
+              onScreenshot(item, true)
+            }}
+          >
+            <Image size={14} />
+            生成预览
+          </button>
+        )}
+
+        {health && healthTone && (
+          <span className={`health-dot ${healthTone}`} title={`链接状态：${health.status}${health.httpStatus ? ` (${health.httpStatus})` : ''}`}>
+            <AlertTriangle size={11} />
+          </span>
+        )}
+      </div>
+
+      <div className="card-body">
+        <h3 className="card-title" title={item.title}>
+          {item.title}
+        </h3>
+        <div className="card-meta">
+          <span className="card-domain" title={item.url}>
+            {shortDomain(item.domain) || item.url}
+          </span>
+          {folder && <span className="card-folder" title={folder}>{folder}</span>}
+        </div>
+
+        <div className="card-foot">
+          <div className="source-dots" title={sources.map((source) => source.label).join('、')}>
+            {sources.slice(0, 3).map((source) => (
+              <span
+                key={source.id}
+                className="source-dot"
+                style={{ background: sourceColor(source.browser) }}
+                title={source.label}
+              />
+            ))}
+            {sources.length > 3 && <span className="source-more">+{sources.length - 3}</span>}
+          </div>
+
+          <div className="card-tags">
+            {item.local.tags.slice(0, 2).map((tag) => (
+              <span key={tag} className="mini-tag">
+                {tag}
+              </span>
+            ))}
+            {item.local.tags.length > 2 && <span className="mini-tag">+{item.local.tags.length - 2}</span>}
+          </div>
+
+          {item.local.pinned && <Pin size={12} className="card-pin" />}
+        </div>
+      </div>
+    </article>
+  )
+}

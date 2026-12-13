@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest'
+import type { BookmarkItem, FolderNode, ViewState } from '@shared/types'
+import {
+  EMPTY_VIEW,
+  baseFilter,
+  computeSmartCounts,
+  filterItems,
+  groupItems,
+  sortItems,
+  viewKey
+} from '@renderer/lib/filter'
+
+function makeItem(
+  key: string,
+  title: string,
+  url: string,
+  overrides: Partial<BookmarkItem> & { tags?: string[]; pinned?: boolean; openCount?: number } = {}
+): BookmarkItem {
+  return {
+    key,
+    title,
+    url,
+    canonicalUrl: url,
+    domain: new URL(url).host,
+    scheme: 'https',
+    entries: [
+      {
+        sourceId: 'edge:Default',
+        sourceLabel: 'Edge',
+        browser: 'edge',
+        id: key,
+        folderPath: ['收藏夹栏', '编程'],
+        dateAdded: '2026-01-01T00:00:00.000Z'
+      }
+    ],
+    sourceIds: ['edge:Default'],
+    addedAt: '2026-01-01T00:00:00.000Z',
+    lastUsedAt: null,
+    local: {
+      tags: overrides.tags ?? [],
+      note: '',
+      pinned: overrides.pinned ?? false,
+      openCount: overrides.openCount ?? 0,
+      lastOpenedAt: null,
+      cover: null,
+      ai: null
+    }
+  }
+}
+
+const items = [
+  makeItem('1', 'LeetCode 刷题', 'https://leetcode.cn/problems/', { tags: ['算法'] }),
+  makeItem('2', 'Example', 'https://example.com/', { pinned: true }),
+  makeItem('3', 'Python 文档', 'https://docs.python.org/3/', { openCount: 5 })
+]
+
+const view = { ...EMPTY_VIEW }
+
+describe('filtering', () => {
+  it('searches across title, domain, folder and tags', () => {
+    expect(baseFilter(items, { ...view, query: 'leetcode' }, null)).toHaveLength(1)
+    expect(baseFilter(items, { ...view, query: 'example.com' }, null)).toHaveLength(1)
+    expect(baseFilter(items, { ...view, query: '算法' }, null)).toHaveLength(1)
+    expect(baseFilter(items, { ...view, query: '找不到' }, null)).toHaveLength(0)
+  })
+
+  it('filters by source and folder', () => {
+    expect(baseFilter(items, { ...view, sourceIds: ['edge:Default'] }, null)).toHaveLength(3)
+    const folder: FolderNode = {
+      key: 'edge:Default|收藏夹栏',
+      sourceId: 'edge:Default',
+      sourceLabel: 'Edge',
+      name: '收藏夹栏',
+      path: ['收藏夹栏'],
+      count: 3,
+      children: []
+    }
+    expect(baseFilter(items, view, folder)).toHaveLength(3)
+  })
+
+  it('supports smart views, duplicates and broken links', () => {
+    const duplicates = new Set(['3'])
+    const health = { '2': { status: 'dead' } }
+    const filtered = filterItems(items, { ...view, smart: 'pinned' }, null, duplicates, health)
+    expect(filtered.map((item) => item.key)).toEqual(['2'])
+    expect(
+      filterItems(items, { ...view, smart: 'duplicates' }, null, duplicates, health).map((item) => item.key)
+    ).toEqual(['3'])
+    expect(
+      filterItems(items, { ...view, smart: 'broken' }, null, duplicates, health).map((item) => item.key)
+    ).toEqual(['2'])
+    const counts = computeSmartCounts(items, duplicates, health)
+    expect(counts.pinned).toBe(1)
+    expect(counts.duplicates).toBe(1)
+    expect(counts.broken).toBe(1)
+  })
+})
+
+describe('sorting and grouping', () => {
+  it('keeps pinned first and sorts by title', () => {
+    const sorted = sortItems(items, { ...view, sort: 'title' }, {})
+    expect(sorted[0].key).toBe('2')
+    expect(sorted.slice(1).map((item) => item.title)).toEqual(['LeetCode 刷题', 'Python 文档'])
+  })
+
+  it('uses saved custom order', () => {
+    const key = viewKey({ ...view, sort: 'custom' })
+    const sorted = sortItems(items, { ...view, sort: 'custom' }, { [key]: ['3', '1', '2'] })
+    expect(sorted.map((item) => item.key)).toEqual(['2', '3', '1'])
+  })
+
+  it('groups by primary folder', () => {
+    const groups = groupItems(items, true)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].label).toContain('收藏夹栏 / 编程')
+  })
+})
