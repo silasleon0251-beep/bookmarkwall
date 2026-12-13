@@ -1,4 +1,4 @@
-import { useRef, type JSX, type KeyboardEvent } from 'react'
+import { useRef, type JSX, type KeyboardEvent, type MouseEvent } from 'react'
 import type { BookmarkItem, Density, HealthInfo, SourceInfo } from '@shared/types'
 import {
   DndContext,
@@ -37,8 +37,11 @@ interface CardGridProps {
   dragEnabled: boolean
   hoverPreview: boolean
   offline: boolean
+  selectedKeys: Set<string>
+  selectionMode: boolean
   onOpen: (item: BookmarkItem) => void
   onSelect: (item: BookmarkItem) => void
+  onSelectToggle: (item: BookmarkItem, event: MouseEvent) => void
   onUpdate: (key: string, patch: Partial<BookmarkItem['local']>) => void
   onScreenshot: (item: BookmarkItem, force?: boolean) => void
   onReorder: (keys: string[]) => void
@@ -58,8 +61,11 @@ export default function CardGrid({
   dragEnabled,
   hoverPreview,
   offline,
+  selectedKeys,
+  selectionMode,
   onOpen,
   onSelect,
+  onSelectToggle,
   onUpdate,
   onScreenshot,
   onReorder,
@@ -148,8 +154,11 @@ export default function CardGrid({
           dragEnabled={dragEnabled}
           hoverPreview={hoverPreview}
           offline={offline}
+          selected={selectedKeys.has(item.key)}
+          selectionMode={selectionMode}
           onOpen={onOpen}
           onSelect={onSelect}
+          onSelectToggle={onSelectToggle}
           onUpdate={onUpdate}
           onScreenshot={onScreenshot}
         />

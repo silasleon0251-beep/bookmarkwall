@@ -5,6 +5,9 @@ import { logInfo, logWarn } from './logger'
 export function createTray(options: {
   onToggle: () => void
   onShow: () => void
+  onQuick: () => void
+  onToggleWidget: () => void
+  isWidgetVisible: () => boolean
   onRefresh: () => void
   onCheck: () => void
   onSettings: () => void
@@ -24,6 +27,9 @@ export function createTray(options: {
   logInfo('tray created')
   const menu = Menu.buildFromTemplate([
     { label: '显示 / 隐藏书签墙', click: options.onToggle },
+    { label: '快速搜索…', click: options.onQuick },
+    { label: '桌面小组件', click: options.onToggleWidget },
+    { type: 'separator' },
     { label: '刷新书签', click: options.onRefresh },
     { label: '检查失效链接', click: options.onCheck },
     { type: 'separator' },
@@ -34,6 +40,7 @@ export function createTray(options: {
       click: options.onQuit
     }
   ])
+  void options.isWidgetVisible
   tray.setContextMenu(menu)
   tray.on('click', () => options.onToggle())
   tray.on('double-click', () => options.onShow())

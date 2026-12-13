@@ -1,14 +1,16 @@
 import path from 'node:path'
-import { app, dialog, Menu, protocol } from 'electron'
-import type { HealthInfo, HotkeyState, Snapshot } from '@shared/types'
+import { app, dialog, Menu, protocol, type BrowserWindow, type WebContents } from 'electron'
+import type { HealthInfo, HotkeyId, HotkeyState, Snapshot } from '@shared/types'
+import type { WidgetToggleResult } from '@shared/api'
 import { APP_INTERNAL_NAME } from '@shared/defaults'
-import { importedStoreSchema, normalizeHealth } from '@shared/schema'
+import { importedStoreSchema, localStoreSchema, normalizeHealth } from '@shared/schema'
 import { resolveAppPaths, ensureAppPaths, type AppPaths } from './paths'
 import { initLogger, logError, logInfo, logWarn } from './logger'
 import { SettingsStore } from './store/settings'
 import { LibraryStore, normalizeLibrary } from './store/library'
 import { HealthStore } from './store/health'
 import { ImportedStore } from './store/imported'
+import { LocalStore } from './store/local'
 import { listBackups, readBackup } from './store/backups'
 import { SnapshotBuilder } from './snapshot'
 import { FaviconService } from './media/favicon'
@@ -18,10 +20,19 @@ import { LinkChecker } from './health/checker'
 import { AiService } from './ai/service'
 import { TransferService, ensureDailyBackup, type TransferDeps } from './transfer/service'
 import { registerIpc, type IpcContext } from './ipc'
-import { createMainWindow, showMainWindow, toggleMainWindow } from './window'
+import {
+  applyWidgetSettings,
+  createMainWindow,
+  createQuickWindow,
+  createWidgetWindow,
+  positionQuickWindow,
+  showMainWindow,
+  toggleMainWindow
+} from './window'
 import { HotkeyManager } from './shortcuts'
 import { createTray, setAppUserModelId, showTrayHint } from './tray'
 import { SourceWatcher } from './watcher'
+import { UndoStack } from './undo'
 
 app.setName(APP_INTERNAL_NAME)
 const userDataOverride = process.env.BOOKMARKWALL_USER_DATA
@@ -38,7 +49,9 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const gotLock = app.requestSingleInstanceLock()
-let mainWindow: ReturnType<typeof createMainWindow> | null = null
+let mainWindow: BrowserWindow | null = null
+let quickWindow: BrowserWindow | null = null
+let widgetWindow: BrowserWindow | null = null
 let tray: ReturnType<typeof createTray> | null = null
 let quitting = false
 let initialized = false
@@ -48,6 +61,8 @@ let settings: SettingsStore
 let library: LibraryStore
 let health: HealthStore
 let imported: ImportedStore
+let local: LocalStore
+let undo: UndoStack
 let builder: SnapshotBuilder
 let favicons: FaviconService
 let screenshots: ScreenshotService
@@ -57,11 +72,20 @@ let transfer: TransferService
 let watcher: SourceWatcher
 let snapshot: Snapshot | null = null
 let hotkeys: HotkeyManager
-let hotkeyState: HotkeyState = { hotkey: '', registered: false }
+
+function allWindows(): BrowserWindow[] {
+  return [mainWindow, quickWindow, widgetWindow].filter(
+    (window): window is BrowserWindow => Boolean(window) && !window!.isDestroyed()
+  )
+}
+
+function isTrusted(sender: WebContents): boolean {
+  return allWindows().some((window) => window.webContents === sender)
+}
 
 function broadcast(channel: string, payload: unknown): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(channel, payload)
+  for (const window of allWindows()) {
+    window.webContents.send(channel, payload)
   }
 }
 
@@ -87,6 +111,7 @@ function flushStores(): void {
     library?.flush()
     health?.flush()
     imported?.flush()
+    local?.save()
   } catch {
     /* ignore */
   }
@@ -99,6 +124,8 @@ function quitApp(): void {
     screenshots?.dispose()
     watcher?.dispose()
     hotkeys?.dispose()
+    quickWindow?.destroy()
+    widgetWindow?.destroy()
   } catch {
     /* ignore */
   }
@@ -119,14 +146,128 @@ function applyLoginItem(): void {
   }
 }
 
-function registerHotkey(value: string): HotkeyState {
-  hotkeyState = hotkeys.register(value)
-  if (hotkeyState.registered) {
-    logInfo('hotkey registered', { hotkey: value })
-  } else {
-    logWarn('hotkey not registered', { hotkey: value, reason: hotkeyState.message })
+function broadcastSettings(): void {
+  if (!settings) return
+  broadcast('settings:changed', settings.view())
+}
+
+function ensureQuickWindow(): BrowserWindow {
+  if (quickWindow && !quickWindow.isDestroyed()) return quickWindow
+  quickWindow = createQuickWindow()
+  const window = quickWindow
+  window.on('blur', () => {
+    if (!quitting && !window.webContents.isDevToolsOpened()) window.hide()
+  })
+  window.on('close', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    window.hide()
+  })
+  window.on('closed', () => {
+    quickWindow = null
+  })
+  return window
+}
+
+function showQuickWindow(): void {
+  const window = ensureQuickWindow()
+  positionQuickWindow(window)
+  window.show()
+  window.focus()
+  window.webContents.send('quick:focus')
+}
+
+function hideQuickWindow(): void {
+  if (quickWindow && !quickWindow.isDestroyed()) quickWindow.hide()
+}
+
+function toggleQuickWindow(): void {
+  if (quickWindow && !quickWindow.isDestroyed() && quickWindow.isVisible() && quickWindow.isFocused()) {
+    quickWindow.hide()
+    return
   }
-  return hotkeyState
+  showQuickWindow()
+}
+
+function ensureWidgetWindow(): BrowserWindow {
+  if (widgetWindow && !widgetWindow.isDestroyed()) return widgetWindow
+  widgetWindow = createWidgetWindow({
+    stateFile: paths.widgetStateFile,
+    settings: settings.get().widget
+  })
+  const window = widgetWindow
+  window.on('close', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    window.hide()
+    settings.set({ widget: { enabled: false } })
+    broadcastSettings()
+  })
+  window.on('closed', () => {
+    widgetWindow = null
+  })
+  return window
+}
+
+function showWidgetWindow(persist = true): WidgetToggleResult {
+  const window = ensureWidgetWindow()
+  applyWidgetSettings(window, settings.get().widget)
+  window.showInactive()
+  if (persist) {
+    settings.set({ widget: { enabled: true } })
+    broadcastSettings()
+  }
+  return { visible: true, enabled: true }
+}
+
+function hideWidgetWindow(persist = true): WidgetToggleResult {
+  if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.hide()
+  if (persist) {
+    settings.set({ widget: { enabled: false } })
+    broadcastSettings()
+  }
+  return { visible: false, enabled: false }
+}
+
+function toggleWidgetWindow(): WidgetToggleResult {
+  if (widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()) {
+    return hideWidgetWindow()
+  }
+  return showWidgetWindow()
+}
+
+function setWidgetAlwaysOnTop(value: boolean): WidgetToggleResult {
+  settings.set({ widget: { alwaysOnTop: value } })
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    applyWidgetSettings(widgetWindow, settings.get().widget)
+  }
+  broadcastSettings()
+  return { visible: Boolean(widgetWindow?.isVisible()), enabled: settings.get().widget.enabled }
+}
+
+function applyHotkeys(): Record<HotkeyId, HotkeyState> {
+  const system = settings.get().system
+  const result: Record<HotkeyId, HotkeyState> = {
+    main: hotkeys.register('main', system.hotkey, () => toggleMainWindow(mainWindow)),
+    quick: hotkeys.register('quick', system.quickHotkey, () => toggleQuickWindow()),
+    widget: hotkeys.register('widget', system.widgetHotkey, () => toggleWidgetWindow())
+  }
+  for (const [id, state] of Object.entries(result)) {
+    if (state.registered) logInfo('hotkey registered', { id, hotkey: state.hotkey })
+    else logWarn('hotkey not registered', { id, hotkey: state.hotkey, reason: state.message })
+  }
+  return result
+}
+
+function syncWidgetFromSettings(): void {
+  const config = settings.get().widget
+  if (config.enabled) {
+    const window = ensureWidgetWindow()
+    applyWidgetSettings(window, config)
+    if (!window.isVisible()) window.showInactive()
+  } else if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.hide()
+  }
 }
 
 async function runHealthCheck(): Promise<void> {
@@ -156,6 +297,8 @@ function restoreFromLatestBackup(): boolean {
       library.replaceAll(normalizeLibrary(bundle.library))
       const importedParsed = importedStoreSchema.safeParse(bundle.imported)
       if (importedParsed.success) imported.replaceAll(importedParsed.data.items)
+      const localParsed = localStoreSchema.safeParse(bundle.local)
+      if (localParsed.success) local.replaceAll(localParsed.data.items)
       const healthItems: Record<string, HealthInfo> = {}
       const rawHealth = bundle.health as { items?: Record<string, unknown> } | undefined
       if (rawHealth?.items) {
@@ -194,12 +337,15 @@ async function initialize(): Promise<void> {
   health.load()
   imported = new ImportedStore(paths.importedFile)
   imported.load()
+  local = new LocalStore(paths.localFile)
+  local.load()
+  undo = new UndoStack()
 
   if (library.corrupt) {
     restoreFromLatestBackup()
   }
 
-  builder = new SnapshotBuilder({ paths, settings, library, health, imported })
+  builder = new SnapshotBuilder({ paths, settings, library, health, imported, local })
 
   favicons = new FaviconService(
     paths.faviconDir,
@@ -231,7 +377,10 @@ async function initialize(): Promise<void> {
       warnings: ['初始化书签数据失败，请在设置中检查数据源'],
       health: {},
       shots: {},
-      orders: {}
+      orders: {},
+      collections: [],
+      savedViews: [],
+      hiddenCount: 0
     }
   }
 
@@ -239,6 +388,7 @@ async function initialize(): Promise<void> {
     paths,
     library,
     imported,
+    local,
     health,
     settings,
     getSnapshot,
@@ -248,13 +398,14 @@ async function initialize(): Promise<void> {
   ensureDailyBackup(transferDeps)
 
   hotkeys = new HotkeyManager()
-  hotkeys.setCallback(() => toggleMainWindow(mainWindow))
 
   const ctx: IpcContext = {
     getWindow: () => mainWindow,
+    isTrusted,
     paths,
     settings,
     library,
+    local,
     health,
     imported,
     favicons,
@@ -262,11 +413,19 @@ async function initialize(): Promise<void> {
     checker,
     ai,
     transfer,
+    undo,
     snapshot: getSnapshot,
     refresh: () => refreshSnapshot(true),
     broadcast,
-    registerHotkey,
+    broadcastSettings,
+    applyHotkeys,
+    syncWidgetFromSettings,
     applyLoginItem,
+    openQuick: showQuickWindow,
+    hideQuick: hideQuickWindow,
+    toggleWidget: toggleWidgetWindow,
+    hideWidget: hideWidgetWindow,
+    setWidgetAlwaysOnTop,
     quit: quitApp
   }
   registerIpc(ctx)
@@ -292,6 +451,7 @@ async function initialize(): Promise<void> {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    if (!settings.get().system.closeToTray && !quitting) quitApp()
   })
 
   let focusTimer: NodeJS.Timeout | null = null
@@ -310,6 +470,9 @@ async function initialize(): Promise<void> {
   tray = createTray({
     onToggle: () => toggleMainWindow(mainWindow),
     onShow: () => showMainWindow(mainWindow),
+    onQuick: () => showQuickWindow(),
+    onToggleWidget: () => toggleWidgetWindow(),
+    isWidgetVisible: () => Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()),
     onRefresh: () => {
       try {
         refreshSnapshot(true)
@@ -325,8 +488,13 @@ async function initialize(): Promise<void> {
     onQuit: quitApp
   })
 
-  registerHotkey(settings.get().system.hotkey)
+  applyHotkeys()
   applyLoginItem()
+  if (settings.get().widget.enabled) {
+    syncWidgetFromSettings()
+  }
+  if (process.argv.includes('--quick')) showQuickWindow()
+  if (process.argv.includes('--widget')) showWidgetWindow(false)
 
   watcher = new SourceWatcher(() => refreshSnapshot(true), () => builder.getWatchPaths())
   watcher.start()
@@ -356,6 +524,8 @@ if (!gotLock) {
       screenshots?.dispose()
       watcher?.dispose()
       hotkeys?.dispose()
+      quickWindow?.destroy()
+      widgetWindow?.destroy()
       tray?.destroy()
     } catch {
       /* ignore */

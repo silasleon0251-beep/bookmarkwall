@@ -16,6 +16,14 @@ const api: BookmarkWallApi = {
     get: () => invoke('settings:get'),
     set: (patch) => invoke('settings:set', patch)
   },
+  windows: {
+    openMain: () => invoke('windows:open-main'),
+    openQuick: () => invoke('windows:open-quick'),
+    hideQuick: () => invoke('windows:hide-quick'),
+    toggleWidget: () => invoke('windows:toggle-widget'),
+    hideWidget: () => invoke('windows:hide-widget'),
+    setWidgetAlwaysOnTop: (value) => invoke('windows:widget-always-on-top', value)
+  },
   sources: {
     list: () => invoke('sources:list'),
     rescan: () => invoke('sources:rescan'),
@@ -29,7 +37,32 @@ const api: BookmarkWallApi = {
   library: {
     update: (key, patch) => invoke('library:update', key, patch),
     bulkUpdate: (keys, patch) => invoke('library:bulk-update', keys, patch),
+    bulkTags: (keys, add, remove) => invoke('library:bulk-tags', keys, add, remove),
+    renameTag: (from, to) => invoke('library:rename-tag', from, to),
+    mergeTags: (sources, target) => invoke('library:merge-tags', sources, target),
+    deleteTag: (tag) => invoke('library:delete-tag', tag),
     saveOrder: (viewKey, keys) => invoke('orders:save', viewKey, keys)
+  },
+  local: {
+    create: (input) => invoke('local:create', input),
+    update: (id, patch) => invoke('local:update', id, patch),
+    delete: (id) => invoke('local:delete', id)
+  },
+  collections: {
+    create: (name) => invoke('collections:create', name),
+    update: (id, patch) => invoke('collections:update', id, patch),
+    delete: (id) => invoke('collections:delete', id),
+    addItems: (ids, keys) => invoke('collections:add-items', ids, keys),
+    removeItems: (ids, keys) => invoke('collections:remove-items', ids, keys)
+  },
+  savedViews: {
+    create: (name, view) => invoke('saved-views:create', name, view),
+    update: (id, patch) => invoke('saved-views:update', id, patch),
+    delete: (id) => invoke('saved-views:delete', id)
+  },
+  undo: {
+    state: () => invoke('undo:state'),
+    pop: () => invoke('undo:pop')
   },
   open: {
     url: (url, key) => invoke('open:url', url, key)
@@ -65,11 +98,11 @@ const api: BookmarkWallApi = {
     info: () => invoke('app:info'),
     openDataFolder: () => invoke('app:open-data-folder'),
     openLogFolder: () => invoke('app:open-log-folder'),
-    quit: () => invoke('app:quit'),
-    hotkey: (hotkey) => invoke('app:hotkey', hotkey)
+    quit: () => invoke('app:quit')
   },
   events: {
     onBookmarksChanged: (callback) => subscribe('bookmarks:changed', callback),
+    onSettingsChanged: (callback) => subscribe('settings:changed', callback),
     onScreenshot: (callback) => subscribe('media:screenshot', callback),
     onHealthProgress: (callback) => subscribe('health:progress', callback),
     onAiProgress: (callback) => subscribe('ai:progress', callback),

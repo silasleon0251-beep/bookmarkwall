@@ -8,7 +8,17 @@ describe('settings normalization', () => {
     expect(settings.theme).toBe(DEFAULT_SETTINGS.theme)
     expect(settings.preview.ttlDays).toBe(1)
     expect(settings.system.hotkey).toBe(DEFAULT_SETTINGS.system.hotkey)
+    expect(settings.system.quickHotkey).toBe('Control+Alt+K')
+    expect(settings.system.widgetHotkey).toBe('Control+Alt+Shift+W')
+    expect(settings.widget.enabled).toBe(false)
+    expect(settings.widget.alwaysOnTop).toBe(true)
     expect(settings.ai.preset).toBe('deepseek')
+  })
+
+  it('clamps widget opacity and keeps arbitrary widget modes invalid-safe', () => {
+    const settings = normalizeSettings({ widget: { opacity: 2, mode: 'nope' } })
+    expect(settings.widget.opacity).toBe(1)
+    expect(settings.widget.mode).toBe('pinned')
   })
 
   it('keeps valid custom values and source overrides', () => {

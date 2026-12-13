@@ -16,10 +16,39 @@ export const localMetaSchema = z.object({
   tags: z.array(z.string()).catch([]),
   note: z.string().catch(''),
   pinned: z.boolean().catch(false),
+  hidden: z.boolean().catch(false),
   openCount: z.number().int().nonnegative().catch(0),
   lastOpenedAt: z.string().nullable().catch(null),
   cover: z.string().nullable().catch(null),
   ai: aiMetaSchema.nullable().catch(null)
+})
+
+export const collectionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  itemKeys: z.array(z.string()).catch([]),
+  createdAt: dateString,
+  updatedAt: dateString
+})
+
+export const savedViewStateSchema = z.object({
+  smart: z.enum(['all', 'recent-added', 'recent-opened', 'frequent', 'untagged', 'pinned', 'ai-suggested', 'duplicates', 'broken', 'hidden']).catch('all'),
+  sourceIds: z.array(z.string()).catch([]),
+  folderKey: z.string().nullable().catch(null),
+  tag: z.string().nullable().catch(null),
+  query: z.string().catch(''),
+  sort: z.enum(['default', 'recent-added', 'recent-opened', 'frequent', 'title', 'custom']).catch('default'),
+  groupByFolder: z.boolean().catch(false),
+  pinnedOnly: z.boolean().catch(false),
+  collectionId: z.string().nullable().catch(null)
+})
+
+export const savedViewSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  view: savedViewStateSchema,
+  createdAt: dateString,
+  updatedAt: dateString
 })
 
 export const librarySchema = z.object({
@@ -27,7 +56,24 @@ export const librarySchema = z.object({
   updatedAt: dateString,
   items: z.record(z.string(), localMetaSchema).catch({}),
   orders: z.record(z.string(), z.array(z.string())).catch({}),
-  tagVocabulary: z.array(z.string()).catch([])
+  tagVocabulary: z.array(z.string()).catch([]),
+  collections: z.array(z.unknown()).catch([]),
+  savedViews: z.array(z.unknown()).catch([])
+})
+
+export const localBookmarkSchema = z.object({
+  id: z.string(),
+  title: z.string().default(''),
+  url: z.string(),
+  folderPath: z.array(z.string()).default([]),
+  createdAt: dateString,
+  updatedAt: dateString
+})
+
+export const localStoreSchema = z.object({
+  version: z.number().catch(1),
+  updatedAt: dateString,
+  items: z.array(localBookmarkSchema).catch([])
 })
 
 export const healthEntrySchema = z.object({
@@ -72,6 +118,7 @@ const EMPTY_LOCAL: LocalItemMeta = {
   tags: [],
   note: '',
   pinned: false,
+  hidden: false,
   openCount: 0,
   lastOpenedAt: null,
   cover: null,
@@ -86,6 +133,7 @@ export function normalizeLocalMeta(raw: unknown): LocalItemMeta {
     tags: value.tags ?? [],
     note: value.note ?? '',
     pinned: value.pinned ?? false,
+    hidden: value.hidden ?? false,
     openCount: value.openCount ?? 0,
     lastOpenedAt: value.lastOpenedAt ?? null,
     cover: value.cover ?? null,

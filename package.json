@@ -1,6 +1,6 @@
 {
   "name": "bookmarkwall",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "书签墙 — 本地多浏览器书签可视化桌面应用",
   "main": "./out/main/index.js",
@@ -29,6 +29,7 @@
     "chromium"
   ],
   "dependencies": {
+    "pinyin-pro": "^3.29.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {

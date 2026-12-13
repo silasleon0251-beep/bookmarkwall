@@ -7,7 +7,9 @@ export interface AppPaths {
   libraryFile: string
   healthFile: string
   importedFile: string
+  localFile: string
   stateFile: string
+  widgetStateFile: string
   backupDir: string
   cacheDir: string
   sourceCacheDir: string
@@ -25,7 +27,9 @@ export function resolveAppPaths(userData: string): AppPaths {
     libraryFile: path.join(userData, 'library.json'),
     healthFile: path.join(userData, 'health.json'),
     importedFile: path.join(userData, 'imported.json'),
+    localFile: path.join(userData, 'local.json'),
     stateFile: path.join(userData, 'state.json'),
+    widgetStateFile: path.join(userData, 'widget-state.json'),
     backupDir: path.join(userData, 'backups'),
     cacheDir,
     sourceCacheDir: path.join(cacheDir, 'sources'),

@@ -16,7 +16,7 @@ export const DEFAULT_TAXONOMY = [
 ]
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  version: 1,
+  version: 2,
   theme: 'dark',
   density: 'comfortable',
   sources: {
@@ -43,9 +43,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   system: {
     hotkey: 'Control+Alt+B',
+    quickHotkey: 'Control+Alt+K',
+    widgetHotkey: 'Control+Alt+Shift+W',
     closeToTray: true,
     startAtLogin: false,
     offline: false
+  },
+  widget: {
+    enabled: false,
+    alwaysOnTop: true,
+    opacity: 0.94,
+    mode: 'pinned'
   },
   firstRun: true
 }
@@ -64,6 +72,7 @@ export const SOURCE_ORDER: SourceBrowser[] = [
   'quark',
   'doubao',
   'qianwen',
+  'local',
   'imported',
   'custom'
 ]
@@ -75,6 +84,7 @@ export const SOURCE_META: Record<SourceBrowser, { label: string; color: string }
   quark: { label: '夸克', color: '#8b7cf6' },
   doubao: { label: '豆包', color: '#3dd6c3' },
   qianwen: { label: '千问', color: '#a78bfa' },
+  local: { label: '本地书签', color: '#84cc16' },
   imported: { label: '本地导入', color: '#fb923c' },
   custom: { label: '自定义', color: '#94a3b8' }
 }
@@ -104,5 +114,6 @@ export const SMART_VIEW_META = [
   { id: 'pinned', label: '已置顶', icon: 'Pin' },
   { id: 'ai-suggested', label: 'AI 建议', icon: 'Sparkles' },
   { id: 'duplicates', label: '可能重复', icon: 'Copy' },
-  { id: 'broken', label: '失效链接', icon: 'AlertTriangle' }
+  { id: 'broken', label: '失效链接', icon: 'AlertTriangle' },
+  { id: 'hidden', label: '已隐藏', icon: 'EyeOff' }
 ] as const

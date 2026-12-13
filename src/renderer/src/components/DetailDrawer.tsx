@@ -1,16 +1,20 @@
 import { useEffect, useState, type CSSProperties, type JSX } from 'react'
-import type { BookmarkItem, HealthInfo, SourceInfo } from '@shared/types'
+import type { BookmarkItem, Collection, HealthInfo, SourceInfo } from '@shared/types'
 import {
   Activity,
   Calendar,
   Copy,
+  EyeOff,
   ExternalLink,
   FolderOpen,
+  FolderPlus,
   Image,
   Link2,
   Loader2,
+  Pencil,
   Pin,
   Sparkles,
+  Trash2,
   X
 } from 'lucide-react'
 import { copyText } from '../lib/api'
@@ -24,11 +28,15 @@ interface DetailDrawerProps {
   health?: HealthInfo
   shot?: string
   allTags: string[]
+  collections: Collection[]
   onClose: () => void
   onOpen: (item: BookmarkItem) => void
   onUpdate: (key: string, patch: Partial<BookmarkItem['local']>) => void
   onScreenshot: (item: BookmarkItem, force?: boolean) => void
   onCheckLink: (key: string) => Promise<void>
+  onEditLocal: (item: BookmarkItem) => void
+  onDeleteLocal: (localId: string) => void
+  onOpenCollections: (item: BookmarkItem) => void
   onNotify: (kind: 'success' | 'error' | 'info', message: string) => void
 }
 
@@ -46,11 +54,15 @@ export default function DetailDrawer({
   health,
   shot,
   allTags,
+  collections,
   onClose,
   onOpen,
   onUpdate,
   onScreenshot,
   onCheckLink,
+  onEditLocal,
+  onDeleteLocal,
+  onOpenCollections,
   onNotify
 }: DetailDrawerProps): JSX.Element {
   const [note, setNote] = useState(item.local.note)
@@ -75,6 +87,9 @@ export default function DetailDrawer({
 
   const coverSrc = shot ?? (item.local.cover ? `media://cover/${encodeURIComponent(item.local.cover)}` : null)
   const showCover = Boolean(coverSrc) && !coverFailed
+  const localEntry = item.entries.find((entry) => entry.sourceId === 'local')
+  const localId = localEntry?.id.startsWith('local-') ? localEntry.id.slice('local-'.length) : undefined
+  const memberOf = collections.filter((collection) => collection.itemKeys.includes(item.key))
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
@@ -157,7 +172,51 @@ export default function DetailDrawer({
               <Copy size={15} />
               复制标题
             </button>
+            <button
+              type="button"
+              className={`ghost-button ${item.local.hidden ? 'on' : ''}`}
+              onClick={() => onUpdate(item.key, { hidden: !item.local.hidden })}
+            >
+              <EyeOff size={15} />
+              {item.local.hidden ? '取消隐藏' : '隐藏'}
+            </button>
+            <button type="button" className="ghost-button" onClick={() => onOpenCollections(item)}>
+              <FolderPlus size={15} />
+              集合
+            </button>
+            {localId && (
+              <>
+                <button type="button" className="ghost-button" onClick={() => onEditLocal(item)}>
+                  <Pencil size={15} />
+                  编辑本地
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button danger-ghost"
+                  onClick={() => {
+                    if (!window.confirm('删除这条本地书签？浏览器中同一链接仍会保留。')) return
+                    onDeleteLocal(localId)
+                  }}
+                >
+                  <Trash2 size={15} />
+                  删除本地
+                </button>
+              </>
+            )}
           </div>
+
+          {memberOf.length > 0 && (
+            <section className="drawer-section">
+              <h3>所属集合</h3>
+              <div className="collection-membership">
+                {memberOf.map((collection) => (
+                  <span key={collection.id} className="mini-tag">
+                    {collection.name}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="drawer-section">
             <h3>标签</h3>

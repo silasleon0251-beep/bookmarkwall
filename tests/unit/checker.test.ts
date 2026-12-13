@@ -26,6 +26,7 @@ function item(key: string, url: string, scheme: BookmarkItem['scheme']): Bookmar
       tags: [],
       note: '',
       pinned: false,
+      hidden: false,
       openCount: 0,
       lastOpenedAt: null,
       cover: null,

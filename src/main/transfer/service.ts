@@ -9,10 +9,11 @@ import type {
   Snapshot,
   TransferBundle
 } from '@shared/types'
-import { importedStoreSchema, normalizeHealth } from '@shared/schema'
+import { importedStoreSchema, localStoreSchema, normalizeHealth } from '@shared/schema'
 import type { AppPaths } from '../paths'
 import type { HealthStore } from '../store/health'
 import type { ImportedStore } from '../store/imported'
+import type { LocalStore } from '../store/local'
 import type { LibraryData, LibraryStore } from '../store/library'
 import { normalizeLibrary } from '../store/library'
 import type { SettingsStore } from '../store/settings'
@@ -25,6 +26,7 @@ export interface TransferDeps {
   paths: AppPaths
   library: LibraryStore
   imported: ImportedStore
+  local: LocalStore
   health: HealthStore
   settings: SettingsStore
   getSnapshot: () => Snapshot
@@ -39,10 +41,17 @@ function todayStamp(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
-function backupPayload(deps: TransferDeps): { library: unknown; imported: unknown; health: unknown; settings: unknown } {
+function backupPayload(deps: TransferDeps): {
+  library: unknown
+  imported: unknown
+  local: unknown
+  health: unknown
+  settings: unknown
+} {
   return {
     library: deps.library.data,
     imported: deps.imported.data,
+    local: deps.local.data,
     health: deps.health.data,
     settings: deps.settings.view()
   }
@@ -94,11 +103,12 @@ export class TransferService {
     if (!file) return { path: '', count: 0 }
     const bundle: TransferBundle = {
       format: 'bookmarkwall-backup',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: this.deps.settings.view() as unknown as TransferBundle['settings'],
       library: this.deps.library.data,
       imported: this.deps.imported.data,
+      local: this.deps.local.data,
       health: this.deps.health.data
     }
     writeJsonAtomic(file, bundle)
@@ -145,6 +155,11 @@ export class TransferService {
     const importedParsed = importedStoreSchema.safeParse(bundle.imported)
     if (importedParsed.success) {
       this.deps.imported.replaceAll(importedParsed.data.items)
+    }
+
+    const localParsed = localStoreSchema.safeParse(bundle.local)
+    if (localParsed.success) {
+      this.deps.local.replaceAll(localParsed.data.items)
     }
 
     const cleaned: Record<string, HealthInfo> = {}

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 import type {
   AiProgressEvent,
   AiSuggestion,
   BookmarkItem,
+  Collection,
   HealthProgressEvent,
-  SettingsView,
+  SavedView,
   Snapshot,
+  UndoState,
   ViewState
 } from '@shared/types'
 import Sidebar from './components/Sidebar'
@@ -15,6 +17,12 @@ import DetailDrawer from './components/DetailDrawer'
 import SettingsModal from './components/SettingsModal'
 import AiReview from './components/AiReview'
 import Toasts, { type ToastItem } from './components/Toasts'
+import BulkActionBar from './components/BulkActionBar'
+import BulkTagDialog from './components/BulkTagDialog'
+import CollectionDialog from './components/CollectionDialog'
+import LocalBookmarkModal, { type LocalBookmarkDraft } from './components/LocalBookmarkModal'
+import SaveViewDialog from './components/SaveViewDialog'
+import TagManager from './components/TagManager'
 import { errorText, unwrap } from './lib/api'
 import {
   EMPTY_VIEW,
@@ -30,12 +38,19 @@ import {
   viewKey
 } from './lib/filter'
 import { isEditableTarget } from './lib/format'
+import { useBookmarkSnapshot } from './hooks/useBookmarkSnapshot'
 
 export default function App(): JSX.Element {
-  const [settings, setSettings] = useState<SettingsView['settings'] | null>(null)
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const {
+    settings,
+    snapshot,
+    loading,
+    error: loadError,
+    reload,
+    setSettings,
+    setSnapshot
+  } = useBookmarkSnapshot()
   const [view, setView] = useState<ViewState>(EMPTY_VIEW)
-  const [loading, setLoading] = useState(true)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
@@ -49,7 +64,15 @@ export default function App(): JSX.Element {
   const [duplicateKeys, setDuplicateKeys] = useState<Set<string>>(new Set())
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [warningsDismissed, setWarningsDismissed] = useState(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [selection, setSelection] = useState<Set<string>>(new Set())
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [lastSelectedKey, setLastSelectedKey] = useState<string | null>(null)
+  const [localModal, setLocalModal] = useState<{ mode: 'create' | 'edit'; item: BookmarkItem | null } | null>(null)
+  const [collectionDialog, setCollectionDialog] = useState<{ mode: 'create' | 'add'; targets: string[] } | null>(null)
+  const [bulkTagKeys, setBulkTagKeys] = useState<string[] | null>(null)
+  const [tagManagerOpen, setTagManagerOpen] = useState(false)
+  const [saveViewOpen, setSaveViewOpen] = useState(false)
+  const [undoState, setUndoState] = useState<UndoState>({ available: false, label: null, count: 0 })
   const searchRef = useRef<HTMLInputElement>(null)
   const toastId = useRef(1)
   const manualShots = useRef(new Set<string>())
@@ -66,48 +89,12 @@ export default function App(): JSX.Element {
     setToasts((current) => current.filter((toast) => toast.id !== id))
   }, [])
 
-  const reload = useCallback(async (): Promise<void> => {
-    try {
-      const [nextSettings, nextSnapshot] = await Promise.all([
-        unwrap(window.api.settings.get()),
-        unwrap(window.api.bookmarks.get())
-      ])
-      setSettings(nextSettings)
-      setSnapshot(nextSnapshot)
-      setShotMap(nextSnapshot.shots)
-    } catch (error) {
-      notify('error', `重新加载失败：${errorText(error)}`)
-    }
-  }, [notify])
+  useEffect(() => {
+    if (!snapshot) return
+    setShotMap(snapshot.shots)
+  }, [snapshot])
 
   useEffect(() => {
-    let alive = true
-    Promise.all([unwrap(window.api.settings.get()), unwrap(window.api.bookmarks.get())])
-      .then(([nextSettings, nextSnapshot]) => {
-        if (!alive) return
-        setSettings(nextSettings)
-        setSnapshot(nextSnapshot)
-        setShotMap(nextSnapshot.shots)
-      })
-      .catch((error) => {
-        if (!alive) return
-        const message = `初始化失败：${errorText(error)}`
-        setLoadError(message)
-        notify('error', message)
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [notify])
-
-  useEffect(() => {
-    const offSnapshot = window.api.events.onBookmarksChanged((nextSnapshot) => {
-      setSnapshot(nextSnapshot)
-      setShotMap(nextSnapshot.shots)
-    })
     const offScreenshot = window.api.events.onScreenshot((event) => {
       if (event.status === 'ready' && event.src) {
         setShotMap((current) => ({ ...current, [event.itemKey]: event.src as string }))
@@ -146,7 +133,6 @@ export default function App(): JSX.Element {
     })
     const offSettings = window.api.events.onOpenSettings(() => setSettingsOpen(true))
     return () => {
-      offSnapshot()
       offScreenshot()
       offHealth()
       offAi()
@@ -168,6 +154,45 @@ export default function App(): JSX.Element {
   }, [snapshot])
 
   useEffect(() => {
+    if (!snapshot) return
+    setSelection((current) => {
+      const valid = new Set(snapshot.items.map((item) => item.key))
+      const next = new Set([...current].filter((key) => valid.has(key)))
+      return next.size === current.size ? current : next
+    })
+  }, [snapshot])
+
+  useEffect(() => {
+    if (!snapshot) return
+    let alive = true
+    unwrap(window.api.undo.state())
+      .then((state) => {
+        if (alive) setUndoState(state)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [snapshot])
+
+  useEffect(() => {
+    setSelection(new Set())
+    setLastSelectedKey(null)
+  }, [view.smart, view.sourceIds.join(','), view.folderKey, view.tag, view.collectionId, view.query])
+
+  const undoLast = useCallback(async (): Promise<void> => {
+    try {
+      const result = await unwrap(window.api.undo.pop())
+      setSnapshot(result.snapshot)
+      setShotMap(result.snapshot.shots)
+      setUndoState(await unwrap(window.api.undo.state()))
+      notify('success', `已撤销：${result.label}`)
+    } catch (error) {
+      notify('info', errorText(error))
+    }
+  }, [notify, setSnapshot])
+
+  useEffect(() => {
     if (!settings) return
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = (): void => {
@@ -186,34 +211,23 @@ export default function App(): JSX.Element {
     document.title = snapshot ? `书签墙 · ${snapshot.stats.unique} 条收藏` : '书签墙'
   }, [snapshot])
 
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === '/' && !isEditableTarget(event.target)) {
-        event.preventDefault()
-        searchRef.current?.focus()
-        searchRef.current?.select()
-      } else if (event.key === 'Escape') {
-        if (aiOpen) {
-          setAiOpen(false)
-        } else if (settingsOpen) {
-          setSettingsOpen(false)
-        } else if (selectedKey) {
-          setSelectedKey(null)
-        } else if (view.query) {
-          setView((current) => ({ ...current, query: '' }))
-        }
-      } else if ((event.ctrlKey || event.metaKey) && event.key === ',') {
-        event.preventDefault()
-        setSettingsOpen(true)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [aiOpen, settingsOpen, selectedKey, view.query])
+
 
   const folder = useMemo(() => (snapshot ? findFolder(snapshot.folders, view.folderKey) : null), [snapshot, view.folderKey])
 
-  const baseItems = useMemo(() => (snapshot ? baseFilter(snapshot.items, view, folder) : []), [snapshot, view, folder])
+  const activeCollection = useMemo(
+    () => (snapshot && view.collectionId ? snapshot.collections.find((collection) => collection.id === view.collectionId) ?? null : null),
+    [snapshot, view.collectionId]
+  )
+  const collectionKeys = useMemo(
+    () => (activeCollection ? new Set(activeCollection.itemKeys) : view.collectionId ? new Set<string>() : null),
+    [activeCollection, view.collectionId]
+  )
+
+  const baseItems = useMemo(
+    () => (snapshot ? baseFilter(snapshot.items, view, folder, collectionKeys) : []),
+    [snapshot, view, folder, collectionKeys]
+  )
 
   const items = useMemo(
     () => (snapshot ? smartFilter(baseItems, view.smart, duplicateKeys, snapshot.health) : []),
@@ -240,6 +254,65 @@ export default function App(): JSX.Element {
     () => (snapshot && selectedKey ? snapshot.items.find((item) => item.key === selectedKey) ?? null : null),
     [snapshot, selectedKey]
   )
+
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      const editable = isEditableTarget(event.target)
+      if (event.key === '/' && !editable) {
+        event.preventDefault()
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      } else if (event.key === 'Escape') {
+        if (aiOpen) {
+          setAiOpen(false)
+        } else if (settingsOpen) {
+          setSettingsOpen(false)
+        } else if (localModal) {
+          setLocalModal(null)
+        } else if (collectionDialog) {
+          setCollectionDialog(null)
+        } else if (bulkTagKeys) {
+          setBulkTagKeys(null)
+        } else if (tagManagerOpen) {
+          setTagManagerOpen(false)
+        } else if (saveViewOpen) {
+          setSaveViewOpen(false)
+        } else if (selectedKey) {
+          setSelectedKey(null)
+        } else if (selection.size > 0) {
+          setSelection(new Set())
+          setSelectionMode(false)
+        } else if (view.query) {
+          setView((current) => ({ ...current, query: '' }))
+        }
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && !editable) {
+        event.preventDefault()
+        setSelection(new Set(sorted.map((item) => item.key)))
+        setSelectionMode(true)
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !editable) {
+        event.preventDefault()
+        void undoLast()
+      } else if ((event.ctrlKey || event.metaKey) && event.key === ',') {
+        event.preventDefault()
+        setSettingsOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    aiOpen,
+    settingsOpen,
+    selectedKey,
+    view.query,
+    selection.size,
+    sorted,
+    undoLast,
+    localModal,
+    collectionDialog,
+    bulkTagKeys,
+    tagManagerOpen,
+    saveViewOpen
+  ])
 
   const updateLocal = useCallback((key: string, meta: BookmarkItem['local']): void => {
     setSnapshot((current) =>
@@ -404,17 +477,301 @@ export default function App(): JSX.Element {
       ...current,
       sourceIds: current.sourceIds.includes(id)
         ? current.sourceIds.filter((item) => item !== id)
-        : [...current.sourceIds, id]
+        : [...current.sourceIds, id],
+      collectionId: null
     }))
   }, [])
+
+  const refreshUndoState = useCallback(async (): Promise<void> => {
+    try {
+      setUndoState(await unwrap(window.api.undo.state()))
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const applySnapshot = useCallback(
+    (next: Snapshot): void => {
+      setSnapshot(next)
+      setShotMap(next.shots)
+      void refreshUndoState()
+    },
+    [refreshUndoState, setSnapshot]
+  )
+
+  const selectItem = useCallback(
+    (item: BookmarkItem, event: ReactMouseEvent): void => {
+      const keys = sorted.map((candidate) => candidate.key)
+      const toggled = new Set(selection)
+      if (event.shiftKey && lastSelectedKey) {
+        const start = keys.indexOf(lastSelectedKey)
+        const end = keys.indexOf(item.key)
+        if (start >= 0 && end >= 0) {
+          for (let index = Math.min(start, end); index <= Math.max(start, end); index += 1) {
+            toggled.add(keys[index])
+          }
+        } else {
+          toggled.add(item.key)
+        }
+      } else if (toggled.has(item.key)) {
+        toggled.delete(item.key)
+      } else {
+        toggled.add(item.key)
+      }
+      setSelection(toggled)
+      setSelectionMode(true)
+      setLastSelectedKey(item.key)
+    },
+    [lastSelectedKey, selection, sorted]
+  )
+
+  const toggleSelectionMode = useCallback((): void => {
+    if (selectionMode) {
+      setSelection(new Set())
+      setSelectionMode(false)
+      setLastSelectedKey(null)
+    } else {
+      setSelectionMode(true)
+    }
+  }, [selectionMode])
+
+  const selectedItems = useMemo(
+    () => sorted.filter((item) => selection.has(item.key)),
+    [sorted, selection]
+  )
+
+  const bulkUpdate = useCallback(
+    async (patch: Partial<BookmarkItem['local']>, message: string): Promise<void> => {
+      const keys = [...selection]
+      if (keys.length === 0) return
+      try {
+        const next = await unwrap(window.api.library.bulkUpdate(keys, patch))
+        applySnapshot(next)
+        notify('success', message)
+        setSelection(new Set())
+        setSelectionMode(false)
+      } catch (error) {
+        notify('error', errorText(error))
+      }
+    },
+    [applySnapshot, notify, selection]
+  )
+
+  const bulkDeleteLocal = useCallback(async (): Promise<void> => {
+    const ids = selectedItems
+      .map((item) => item.entries.find((entry) => entry.sourceId === 'local')?.id)
+      .filter((id): id is string => Boolean(id))
+      .map((id) => id.replace(/^local-/, ''))
+    if (ids.length === 0) return
+    if (!window.confirm(`删除选中的 ${ids.length} 条本地书签？浏览器中同一链接仍会保留。`)) return
+    try {
+      let next = snapshot
+      for (const id of ids) {
+        next = await unwrap(window.api.local.delete(id))
+      }
+      if (next) applySnapshot(next)
+      notify('success', `已删除 ${ids.length} 条本地书签`)
+      setSelection(new Set())
+      setSelectionMode(false)
+    } catch (error) {
+      notify('error', errorText(error))
+    }
+  }, [applySnapshot, notify, selectedItems, snapshot])
+
+  const submitLocal = useCallback(
+    async (draft: LocalBookmarkDraft): Promise<void> => {
+      try {
+        const next = draft.localId
+          ? await unwrap(
+              window.api.local.update(draft.localId, {
+                title: draft.title,
+                url: draft.url,
+                folderPath: draft.folderPath,
+                tags: draft.tags,
+                note: draft.note
+              })
+            )
+          : await unwrap(
+              window.api.local.create({
+                title: draft.title,
+                url: draft.url,
+                folderPath: draft.folderPath,
+                tags: draft.tags,
+                note: draft.note
+              })
+            )
+        applySnapshot(next)
+        notify('success', draft.localId ? '本地书签已更新' : '本地书签已创建')
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, notify]
+  )
+
+  const deleteLocal = useCallback(
+    async (localId: string): Promise<void> => {
+      try {
+        applySnapshot(await unwrap(window.api.local.delete(localId)))
+        notify('success', '本地书签已删除')
+      } catch (error) {
+        notify('error', errorText(error))
+      }
+    },
+    [applySnapshot, notify]
+  )
+
+  const createCollection = useCallback(
+    async (name: string): Promise<void> => {
+      try {
+        const next = await unwrap(window.api.collections.create(name))
+        applySnapshot(next)
+        notify('success', `集合「${name}」已创建`)
+        if (collectionDialog?.mode === 'create') setCollectionDialog(null)
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, collectionDialog, notify]
+  )
+
+  const addToCollections = useCallback(
+    async (ids: string[]): Promise<void> => {
+      const targets = collectionDialog?.targets ?? []
+      if (!collectionDialog || targets.length === 0) return
+      try {
+        applySnapshot(await unwrap(window.api.collections.addItems(ids, targets)))
+        notify('success', '已加入集合')
+        setCollectionDialog(null)
+        setSelection(new Set())
+        setSelectionMode(false)
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, collectionDialog, notify]
+  )
+
+  const renameCollection = useCallback(
+    async (collection: Collection): Promise<void> => {
+      const name = window.prompt('集合名称', collection.name)?.trim()
+      if (!name || name === collection.name) return
+      try {
+        applySnapshot(await unwrap(window.api.collections.update(collection.id, { name })))
+      } catch (error) {
+        notify('error', errorText(error))
+      }
+    },
+    [applySnapshot, notify]
+  )
+
+  const deleteCollection = useCallback(
+    async (collection: Collection): Promise<void> => {
+      if (!window.confirm(`删除集合「${collection.name}」？不会删除集合里的书签。`)) return
+      try {
+        applySnapshot(await unwrap(window.api.collections.delete(collection.id)))
+        notify('success', '集合已删除')
+      } catch (error) {
+        notify('error', errorText(error))
+      }
+    },
+    [applySnapshot, notify]
+  )
+
+  const deleteSavedView = useCallback(
+    async (saved: SavedView): Promise<void> => {
+      if (!window.confirm(`删除已保存视图「${saved.name}」？`)) return
+      try {
+        applySnapshot(await unwrap(window.api.savedViews.delete(saved.id)))
+      } catch (error) {
+        notify('error', errorText(error))
+      }
+    },
+    [applySnapshot, notify]
+  )
+
+  const saveCurrentView = useCallback(
+    async (name: string): Promise<void> => {
+      try {
+        applySnapshot(await unwrap(window.api.savedViews.create(name, view)))
+        notify('success', `视图「${name}」已保存`)
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, notify, view]
+  )
+
+  const bulkTagApply = useCallback(
+    async (add: string[], remove: string[]): Promise<void> => {
+      const keys = bulkTagKeys ?? []
+      if (keys.length === 0) return
+      try {
+        applySnapshot(await unwrap(window.api.library.bulkTags(keys, add, remove)))
+        notify('success', `已更新 ${keys.length} 条书签的标签`)
+        setBulkTagKeys(null)
+        setSelection(new Set())
+        setSelectionMode(false)
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, bulkTagKeys, notify]
+  )
+
+  const renameTag = useCallback(
+    async (from: string, to: string): Promise<void> => {
+      try {
+        applySnapshot(await unwrap(window.api.library.renameTag(from, to)))
+        notify('success', `标签「${from}」已重命名`)
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, notify]
+  )
+
+  const mergeTags = useCallback(
+    async (sources: string[], target: string): Promise<void> => {
+      try {
+        applySnapshot(await unwrap(window.api.library.mergeTags(sources, target)))
+        notify('success', '标签已合并')
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, notify]
+  )
+
+  const deleteTag = useCallback(
+    async (tag: string): Promise<void> => {
+      try {
+        applySnapshot(await unwrap(window.api.library.deleteTag(tag)))
+        notify('success', `标签「${tag}」已删除`)
+      } catch (error) {
+        notify('error', errorText(error))
+        throw error
+      }
+    },
+    [applySnapshot, notify]
+  )
 
   const saveSettings = useCallback(
     async (patch: Record<string, unknown>): Promise<void> => {
       try {
         const result = await unwrap(window.api.settings.set(patch))
         setSettings(result.settings)
-        if (result.hotkey && !result.hotkey.registered && result.hotkey.message) {
-          notify('warn', `快捷键未生效：${result.hotkey.message}`)
+        for (const [id, state] of Object.entries(result.hotkeys)) {
+          if (!state.registered && state.message) {
+            notify('warn', `${id === 'main' ? '主窗口' : id === 'quick' ? '快捷面板' : '小组件'}快捷键未生效：${state.message}`)
+          }
         }
       } catch (error) {
         notify('error', errorText(error))
@@ -491,6 +848,11 @@ export default function App(): JSX.Element {
         onView={(patch) => setView((current) => ({ ...current, ...patch }))}
         onToggleSource={toggleSource}
         onOpenSettings={() => setSettingsOpen(true)}
+        onCreateCollection={() => setCollectionDialog({ mode: 'create', targets: [] })}
+        onRenameCollection={(collection) => void renameCollection(collection)}
+        onDeleteCollection={(collection) => void deleteCollection(collection)}
+        onDeleteSavedView={(saved) => void deleteSavedView(saved)}
+        onManageTags={() => setTagManagerOpen(true)}
       />
 
       <main className="main">
@@ -511,11 +873,34 @@ export default function App(): JSX.Element {
           healthProgress={healthProgress}
           aiProgress={aiProgress}
           aiConfigured={aiConfigured}
+          selectionMode={selectionMode}
+          selectedCount={selection.size}
+          onToggleSelect={toggleSelectionMode}
+          onCreateLocal={() => setLocalModal({ mode: 'create', item: null })}
+          onSaveView={() => setSaveViewOpen(true)}
           onRefresh={() => void refresh()}
           onCheck={() => void checkHealth()}
           onAI={() => void runAi()}
           onSettings={() => setSettingsOpen(true)}
         />
+
+        {selection.size > 0 && (
+          <BulkActionBar
+            count={selection.size}
+            hasLocal={selectedItems.some((item) => item.entries.some((entry) => entry.sourceId === 'local'))}
+            onClear={() => {
+              setSelection(new Set())
+              setSelectionMode(false)
+            }}
+            onTags={() => setBulkTagKeys([...selection])}
+            onPin={(value) => void bulkUpdate({ pinned: value }, value ? '已批量置顶' : '已批量取消置顶')}
+            onHide={(value) => void bulkUpdate({ hidden: value }, value ? '已批量隐藏' : '已批量取消隐藏')}
+            onCollection={() => setCollectionDialog({ mode: 'add', targets: [...selection] })}
+            onDeleteLocal={() => void bulkDeleteLocal()}
+            onUndo={() => void undoLast()}
+            undoAvailable={undoState.available}
+          />
+        )}
 
         {snapshot.warnings.length > 0 && !warningsDismissed && (
           <div className="warning-banner">
@@ -545,8 +930,11 @@ export default function App(): JSX.Element {
           dragEnabled={dragEnabled}
           hoverPreview={hoverPreview}
           offline={offline}
+          selectedKeys={selection}
+          selectionMode={selectionMode}
           onOpen={(item) => void openItem(item)}
           onSelect={(item) => setSelectedKey(item.key)}
+          onSelectToggle={selectItem}
           onUpdate={(key, patch) => void updateMeta(key, patch)}
           onScreenshot={requestScreenshot}
           onReorder={(keys) => void handleReorder(keys)}
@@ -562,11 +950,15 @@ export default function App(): JSX.Element {
           health={snapshot.health[selectedItem.key]}
           shot={shotMap[selectedItem.key]}
           allTags={allTags}
+          collections={snapshot.collections}
           onClose={() => setSelectedKey(null)}
           onOpen={(item) => void openItem(item)}
           onUpdate={(key, patch) => void updateMeta(key, patch)}
           onScreenshot={requestScreenshot}
           onCheckLink={checkOne}
+          onEditLocal={(item) => setLocalModal({ mode: 'edit', item })}
+          onDeleteLocal={(id) => void deleteLocal(id)}
+          onOpenCollections={(item) => setCollectionDialog({ mode: 'add', targets: [item.key] })}
           onNotify={notify}
         />
       )}
@@ -590,6 +982,45 @@ export default function App(): JSX.Element {
           onClose={() => setAiOpen(false)}
         />
       )}
+
+      <LocalBookmarkModal
+        open={Boolean(localModal)}
+        mode={localModal?.mode ?? 'create'}
+        item={localModal?.item ?? null}
+        allTags={allTags}
+        onClose={() => setLocalModal(null)}
+        onSubmit={submitLocal}
+        onDelete={deleteLocal}
+      />
+
+      <CollectionDialog
+        open={Boolean(collectionDialog)}
+        mode={collectionDialog?.mode ?? 'create'}
+        collections={snapshot.collections}
+        targetKeys={collectionDialog?.targets ?? []}
+        onClose={() => setCollectionDialog(null)}
+        onCreate={createCollection}
+        onAdd={addToCollections}
+      />
+
+      <BulkTagDialog
+        open={bulkTagKeys !== null}
+        count={bulkTagKeys?.length ?? 0}
+        allTags={allTags}
+        onClose={() => setBulkTagKeys(null)}
+        onApply={bulkTagApply}
+      />
+
+      <TagManager
+        open={tagManagerOpen}
+        tags={tagCounts}
+        onClose={() => setTagManagerOpen(false)}
+        onRename={renameTag}
+        onMerge={mergeTags}
+        onDelete={deleteTag}
+      />
+
+      <SaveViewDialog open={saveViewOpen} onClose={() => setSaveViewOpen(false)} onSave={saveCurrentView} />
 
       <Toasts toasts={toasts} onDismiss={dismissToast} />
     </div>

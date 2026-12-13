@@ -20,6 +20,22 @@ await page.screenshot({ path: 'test-results/packaged.png' })
 const title = await page.title()
 const count = await page.locator('.bookmark-card').count()
 console.log(`packaged app title="${title}" cards=${count}`)
+
+await page.evaluate(() => window.api.windows.openQuick())
+const quick = await app.waitForEvent('window')
+await quick.waitForSelector('.quick-search input', { timeout: 15000 })
+console.log('packaged quick panel OK')
+await quick.evaluate(() => window.api.windows.hideQuick())
+
+await page.evaluate(() => window.api.windows.toggleWidget())
+await page.waitForTimeout(600)
+const widget = app.windows().find((candidate) => candidate.url().includes('mode=widget'))
+if (widget) {
+  await widget.waitForSelector('.widget-app', { timeout: 15000 })
+  console.log('packaged widget OK')
+  await widget.evaluate(() => window.api.windows.hideWidget())
+}
+
 console.log(`userData=${userData}`)
 const logFile = path.join(userData, 'logs', 'main.log')
 if (fs.existsSync(logFile)) {

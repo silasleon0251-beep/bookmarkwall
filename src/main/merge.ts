@@ -24,6 +24,7 @@ export function mergeEntries(entries: RawEntry[], localItems: Record<string, Loc
     lastUsedAt: string | null
     bestTitle: string
     bestTitleTime: number
+    bestTitleLocal: boolean
   }
 
   const groups = new Map<string, Group>()
@@ -41,14 +42,16 @@ export function mergeEntries(entries: RawEntry[], localItems: Record<string, Loc
       dateAdded: entry.dateAdded
     }
     const existing = groups.get(key)
+    const isLocal = entry.browser === 'local' || entry.sourceId === 'local'
     if (existing) {
       existing.refs.push(ref)
       if (timeValue(entry.dateAdded) > timeValue(existing.addedAt)) existing.addedAt = entry.dateAdded
       if (timeValue(entry.dateLastUsed) > timeValue(existing.lastUsedAt)) existing.lastUsedAt = entry.dateLastUsed
       const title = entry.title.trim()
-      if (title && timeValue(entry.dateAdded) >= existing.bestTitleTime) {
+      if (title && (isLocal || (!existing.bestTitleLocal && timeValue(entry.dateAdded) >= existing.bestTitleTime))) {
         existing.bestTitle = title
         existing.bestTitleTime = timeValue(entry.dateAdded)
+        existing.bestTitleLocal = isLocal
       }
     } else {
       groups.set(key, {
@@ -60,15 +63,21 @@ export function mergeEntries(entries: RawEntry[], localItems: Record<string, Loc
         addedAt: entry.dateAdded,
         lastUsedAt: entry.dateLastUsed,
         bestTitle: entry.title.trim(),
-        bestTitleTime: timeValue(entry.dateAdded)
+        bestTitleTime: timeValue(entry.dateAdded),
+        bestTitleLocal: isLocal
       })
     }
   }
 
   const items: BookmarkItem[] = []
   for (const [key, group] of groups) {
+    const refs = [...group.refs].sort((a, b) => {
+      const localA = a.browser === 'local' || a.sourceId === 'local' ? 0 : 1
+      const localB = b.browser === 'local' || b.sourceId === 'local' ? 0 : 1
+      return localA - localB
+    })
     const sourceIds: string[] = []
-    for (const ref of group.refs) {
+    for (const ref of refs) {
       if (!sourceIds.includes(ref.sourceId)) sourceIds.push(ref.sourceId)
     }
     items.push({
@@ -78,7 +87,7 @@ export function mergeEntries(entries: RawEntry[], localItems: Record<string, Loc
       canonicalUrl: group.canonicalUrl,
       domain: group.domain,
       scheme: group.scheme,
-      entries: group.refs,
+      entries: refs,
       sourceIds,
       addedAt: group.addedAt,
       lastUsedAt: group.lastUsedAt,

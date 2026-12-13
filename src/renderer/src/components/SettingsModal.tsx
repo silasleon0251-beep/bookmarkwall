@@ -1,5 +1,5 @@
-import { useEffect, useState, type JSX } from 'react'
-import type { AppInfo, BackupInfo, HotkeyState, SettingsView, Snapshot } from '@shared/types'
+import { useEffect, useState, type JSX, type ReactNode } from 'react'
+import type { AppInfo, BackupInfo, HotkeyId, HotkeyState, SettingsView, Snapshot } from '@shared/types'
 import {
   Archive,
   Check,
@@ -15,13 +15,14 @@ import { errorText, unwrap } from '../lib/api'
 import { absoluteDateTime, formatNumber } from '../lib/format'
 import { AI_PRESETS } from '@shared/defaults'
 
-type Tab = 'sources' | 'appearance' | 'preview' | 'health' | 'ai' | 'system' | 'data' | 'about'
+type Tab = 'sources' | 'appearance' | 'preview' | 'health' | 'efficiency' | 'ai' | 'system' | 'data' | 'about'
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'sources', label: '数据源' },
   { id: 'appearance', label: '外观' },
   { id: 'preview', label: '预览' },
   { id: 'health', label: '失效检查' },
+  { id: 'efficiency', label: '快捷与小组件' },
   { id: 'ai', label: 'AI' },
   { id: 'system', label: '系统' },
   { id: 'data', label: '备份与数据' },
@@ -45,7 +46,7 @@ function Row({
 }: {
   title: string
   description?: string
-  children: JSX.Element
+  children: ReactNode
 }): JSX.Element {
   return (
     <div className="setting-row">
@@ -94,8 +95,12 @@ export default function SettingsModal({
   const [busy, setBusy] = useState('')
   const [backups, setBackups] = useState<BackupInfo[]>([])
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
-  const [hotkey, setHotkey] = useState('')
-  const [hotkeyState, setHotkeyState] = useState<HotkeyState | null>(null)
+  const [hotkeyDraft, setHotkeyDraft] = useState<Record<HotkeyId, string>>({
+    main: 'Control+Alt+B',
+    quick: 'Control+Alt+K',
+    widget: 'Control+Alt+Shift+W'
+  })
+  const [hotkeyStates, setHotkeyStates] = useState<Record<HotkeyId, HotkeyState> | null>(null)
   const [aiDraft, setAiDraft] = useState({
     preset: 'deepseek',
     baseUrl: '',
@@ -109,8 +114,11 @@ export default function SettingsModal({
 
   useEffect(() => {
     if (!open || !settings) return
-    setHotkey(settings.system.hotkey)
-    setHotkeyState(null)
+    setHotkeyDraft({
+      main: settings.system.hotkey,
+      quick: settings.system.quickHotkey,
+      widget: settings.system.widgetHotkey
+    })
     setAiDraft({
       preset: settings.ai.preset,
       baseUrl: settings.ai.baseUrl,
@@ -131,8 +139,10 @@ export default function SettingsModal({
     try {
       const result = await unwrap(window.api.settings.set(patch))
       onSettings(result.settings)
-      if (result.hotkey && !result.hotkey.registered && result.hotkey.message) {
-        onNotify('warn', `快捷键未生效：${result.hotkey.message}`)
+      setHotkeyStates(result.hotkeys)
+      const failed = Object.values(result.hotkeys).filter((state) => !state.registered && state.message)
+      if (failed.length > 0) {
+        onNotify('warn', failed.map((state) => state.message).join('；'))
       } else if (message) {
         onNotify('success', message)
       }
@@ -479,38 +489,115 @@ export default function SettingsModal({
     </div>
   )
 
-  const renderSystem = (): JSX.Element => (
+  const renderEfficiency = (): JSX.Element => (
     <div className="settings-pane">
-      <Row title="全局快捷键" description="在任何地方按下即可呼出/隐藏书签墙">
-        <div className="inline-controls">
-          <input type="text" value={hotkey} onChange={(event) => setHotkey(event.target.value)} />
-          <button
-            type="button"
-            className="ghost-button small"
-            onClick={async () => {
-              try {
-                const state = await unwrap(window.api.app.hotkey(hotkey))
-                setHotkeyState(state)
-                if (state.registered) {
-                  onNotify('success', '快捷键已生效')
-                  await onReload()
-                } else {
-                  onNotify('warn', state.message ?? '快捷键注册失败')
-                }
-              } catch (error) {
-                onNotify('error', errorText(error))
-              }
-            }}
-          >
-            应用
-          </button>
-        </div>
+      <Row title="主窗口快捷键" description="呼出 / 隐藏完整书签墙">
+        <input
+          type="text"
+          value={hotkeyDraft.main}
+          onChange={(event) => setHotkeyDraft((current) => ({ ...current, main: event.target.value }))}
+        />
       </Row>
-      {hotkeyState && (
-        <div className={`inline-status ${hotkeyState.registered ? 'ok' : 'bad'}`}>
-          {hotkeyState.registered ? '当前快捷键已生效' : hotkeyState.message}
+      <Row title="快捷面板快捷键" description="呼出悬浮搜索面板（推荐 Ctrl+Alt+K）">
+        <input
+          type="text"
+          value={hotkeyDraft.quick}
+          onChange={(event) => setHotkeyDraft((current) => ({ ...current, quick: event.target.value }))}
+        />
+      </Row>
+      <Row title="桌面小组件快捷键" description="显示 / 隐藏悬浮小组件">
+        <input
+          type="text"
+          value={hotkeyDraft.widget}
+          onChange={(event) => setHotkeyDraft((current) => ({ ...current, widget: event.target.value }))}
+        />
+      </Row>
+      <div className="pane-actions">
+        <button
+          type="button"
+          className="primary-button small"
+          onClick={() =>
+            void applyPatch(
+              {
+                system: {
+                  hotkey: hotkeyDraft.main,
+                  quickHotkey: hotkeyDraft.quick,
+                  widgetHotkey: hotkeyDraft.widget
+                }
+              },
+              '快捷键已应用'
+            )
+          }
+        >
+          应用快捷键
+        </button>
+        <button
+          type="button"
+          className="ghost-button small"
+          onClick={() =>
+            setHotkeyDraft({
+              main: 'Control+Alt+B',
+              quick: 'Control+Alt+K',
+              widget: 'Control+Alt+Shift+W'
+            })
+          }
+        >
+          恢复默认
+        </button>
+      </div>
+      {hotkeyStates && (
+        <div className="hotkey-state-list">
+          {(['main', 'quick', 'widget'] as HotkeyId[]).map((id) => (
+            <div key={id} className={`inline-status ${hotkeyStates[id].registered ? 'ok' : 'bad'}`}>
+              {id === 'main' ? '主窗口' : id === 'quick' ? '快捷面板' : '小组件'}：
+              {hotkeyStates[id].registered ? `已生效（${hotkeyStates[id].hotkey}）` : hotkeyStates[id].message}
+            </div>
+          ))}
         </div>
       )}
+
+      <div className="hint-card">
+        <strong>快捷面板</strong>
+        <p>按快捷键呼出悬浮搜索，方向键选择、Enter 用默认浏览器打开、Esc 关闭。失焦也会自动隐藏。</p>
+      </div>
+
+      <Row title="启用桌面小组件" description="在桌面显示置顶收藏的悬浮面板">
+        <Toggle
+          checked={settings.widget.enabled}
+          onChange={(value) => void applyPatch({ widget: { enabled: value } })}
+        />
+      </Row>
+      <Row title="小组件置顶" description="让小组件始终浮在其他窗口上方">
+        <Toggle
+          checked={settings.widget.alwaysOnTop}
+          onChange={(value) => void applyPatch({ widget: { alwaysOnTop: value } })}
+        />
+      </Row>
+      <Row title="小组件透明度" description="0.6–1.0，越小越透明">
+        <input
+          type="range"
+          min={0.6}
+          max={1}
+          step={0.02}
+          value={settings.widget.opacity}
+          onChange={(event) => void applyPatch({ widget: { opacity: Number(event.target.value) } }, '')}
+        />
+        <span className="range-value">{Math.round(settings.widget.opacity * 100)}%</span>
+      </Row>
+      <Row title="小组件内容" description="置顶收藏；没有置顶时自动显示最近使用">
+        <select
+          value={settings.widget.mode}
+          onChange={(event) => void applyPatch({ widget: { mode: event.target.value as 'pinned' | 'recent' } })}
+        >
+          <option value="pinned">置顶收藏</option>
+          <option value="recent">最近使用</option>
+        </select>
+      </Row>
+    </div>
+  )
+
+  const renderSystem = (): JSX.Element => (
+    <div className="settings-pane">
       <Row title="关闭时最小化到托盘" description="关闭窗口后应用继续在后台运行，可从托盘退出">
         <Toggle
           checked={settings.system.closeToTray}
@@ -731,6 +818,7 @@ export default function SettingsModal({
             {tab === 'appearance' && renderAppearance()}
             {tab === 'preview' && renderPreview()}
             {tab === 'health' && renderHealth()}
+            {tab === 'efficiency' && renderEfficiency()}
             {tab === 'ai' && renderAi()}
             {tab === 'system' && renderSystem()}
             {tab === 'data' && renderData()}

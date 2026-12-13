@@ -6,6 +6,7 @@ import { ensureDir, listFiles, readJsonUnknown, statSafe, writeJsonAtomic } from
 export interface BackupPayload {
   library: unknown
   imported: unknown
+  local?: unknown
   health: unknown
   settings?: unknown
 }
@@ -19,11 +20,12 @@ export function createBackup(dir: string, payload: BackupPayload): BackupInfo | 
   const fileName = `backup-${timestamp()}-${Date.now() % 1000}.json`
   const bundle: TransferBundle = {
     format: 'bookmarkwall-backup',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     settings: (payload.settings ?? undefined) as TransferBundle['settings'],
     library: payload.library,
     imported: payload.imported,
+    local: payload.local,
     health: payload.health
   }
   try {

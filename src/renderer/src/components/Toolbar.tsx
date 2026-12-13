@@ -2,10 +2,13 @@ import type { JSX, RefObject } from 'react'
 import type { AiProgressEvent, Density, HealthProgressEvent, SortKey } from '@shared/types'
 import {
   Activity,
+  BookmarkPlus,
+  CheckSquare,
   FolderTree,
   LayoutGrid,
   ListFilter,
   Loader2,
+  Plus,
   RefreshCw,
   Search,
   Settings,
@@ -40,6 +43,11 @@ interface ToolbarProps {
   healthProgress: HealthProgressEvent | null
   aiProgress: AiProgressEvent | null
   aiConfigured: boolean
+  selectionMode: boolean
+  selectedCount: number
+  onToggleSelect: () => void
+  onCreateLocal: () => void
+  onSaveView: () => void
   onRefresh: () => void
   onCheck: () => void
   onAI: () => void
@@ -63,6 +71,11 @@ export default function Toolbar({
   healthProgress,
   aiProgress,
   aiConfigured,
+  selectionMode,
+  selectedCount,
+  onToggleSelect,
+  onCreateLocal,
+  onSaveView,
   onRefresh,
   onCheck,
   onAI,
@@ -99,6 +112,25 @@ export default function Toolbar({
       </div>
 
       <div className="toolbar-actions">
+        <button type="button" className="primary-button small new-bookmark" onClick={onCreateLocal} title="新建本地书签">
+          <Plus size={15} />
+          新建
+        </button>
+
+        <button
+          type="button"
+          className={`toolbar-button ${selectionMode ? 'on' : ''}`}
+          onClick={onToggleSelect}
+          title={selectionMode ? '退出多选' : '多选'}
+        >
+          <CheckSquare size={16} />
+          {selectedCount > 0 && <span className="toolbar-badge">{selectedCount}</span>}
+        </button>
+
+        <button type="button" className="toolbar-button" onClick={onSaveView} title="保存当前视图">
+          <BookmarkPlus size={16} />
+        </button>
+
         <label className="select-wrap" title="排序">
           <ListFilter size={15} />
           <select value={sort} onChange={(event) => onSort(event.target.value as SortKey)} aria-label="排序方式">

@@ -82,9 +82,46 @@ const app = await electron.launch({
 })
 const page = await app.firstWindow()
 await page.waitForSelector('.bookmark-card', { timeout: 30000 })
-await page.waitForTimeout(4000)
+await page.waitForTimeout(2500)
+
+await page.evaluate(async () => {
+  const snapshot = await window.api.bookmarks.get()
+  if (!snapshot.ok) return
+  const pinned = snapshot.data.items.find((item) => item.title.includes('GitHub')) ?? snapshot.data.items[0]
+  await window.api.library.update(pinned.key, { pinned: true, tags: ['开发', '常用'] })
+  await window.api.local.create({
+    title: '设计系统速查',
+    url: 'https://design.example.com/',
+    folderPath: ['本地书签', '设计'],
+    tags: ['设计', '本地'],
+    note: '示例虚拟数据，不包含真实书签。'
+  })
+  const collection = await window.api.collections.create('学习资料')
+  if (collection.ok) {
+    const created = collection.data.collections.find((item) => item.name === '学习资料')
+    if (created) await window.api.collections.addItems([created.id], [pinned.key])
+  }
+})
+await page.waitForTimeout(1800)
 fs.mkdirSync('docs', { recursive: true })
 await page.screenshot({ path: 'docs/screenshot.png' })
+
+await page.evaluate(() => window.api.windows.openQuick())
+const quick = await app.waitForEvent('window')
+await quick.waitForSelector('.quick-search input', { timeout: 15000 })
+await quick.locator('.quick-search input').fill('设计')
+await quick.waitForTimeout(700)
+await quick.screenshot({ path: 'docs/quick.png' })
+await quick.evaluate(() => window.api.windows.hideQuick())
+
+await page.evaluate(() => window.api.windows.toggleWidget())
+await page.waitForTimeout(900)
+const widget = app.windows().find((candidate) => candidate.url().includes('mode=widget'))
+if (widget) {
+  await widget.waitForSelector('.widget-app', { timeout: 15000 })
+  await widget.screenshot({ path: 'docs/widget.png' })
+}
+
 await app.close()
 fs.rmSync(root, { recursive: true, force: true })
-console.log('docs/screenshot.png generated with synthetic demo data')
+console.log('docs screenshots generated with synthetic demo data')

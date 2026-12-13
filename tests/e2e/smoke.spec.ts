@@ -35,6 +35,7 @@ async function launch(): Promise<void> {
       ...process.env,
       BOOKMARKWALL_USER_DATA: userData,
       BOOKMARKWALL_TEST_EXPORT_DIR: path.join(userData, 'exports'),
+      BOOKMARKWALL_TEST_OPEN_LOG: path.join(userData, 'open.log'),
       BOOKMARKWALL_TEST_SOURCES: JSON.stringify([
         { id: 'test:local', label: '测试来源', path: fixtureFile, browser: 'custom' }
       ])
@@ -194,4 +195,139 @@ test('persists tags after restart', async () => {
     timeout: 15000
   })
   await expect(page.locator('.cover-image')).toHaveCount(1, { timeout: 15000 })
+})
+
+test('creates, edits and deletes a local bookmark through the UI', async () => {
+  await page.locator('.new-bookmark').click()
+  const modal = page.locator('.local-modal')
+  await expect(modal).toBeVisible()
+  const inputs = modal.locator('.local-form input')
+  await inputs.nth(0).fill('https://example.org/v2-local-ui')
+  await inputs.nth(1).fill('v2 本地收藏')
+  await inputs.nth(2).fill('本地书签 / 测试')
+  await modal.locator('.primary-button').click()
+  await expect(modal).toHaveCount(0, { timeout: 15000 })
+
+  await page.locator('.search-box input').fill('v2 本地')
+  await page.waitForTimeout(400)
+  const card = page.locator('.bookmark-card').filter({ hasText: 'v2 本地收藏' }).first()
+  await expect(card).toHaveCount(1)
+  await expect(card.locator('.local-badge')).toHaveCount(1)
+
+  await card.click({ button: 'right' })
+  await expect(page.locator('.drawer')).toBeVisible()
+  await page.locator('.drawer-actions').getByText('编辑本地').click()
+  const editModal = page.locator('.local-modal')
+  await editModal.locator('.local-form input').nth(1).fill('v2 本地收藏（已编辑）')
+  await editModal.locator('.primary-button').click()
+  await expect(page.locator('.drawer-title')).toContainText('v2 本地收藏（已编辑）')
+
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.locator('.drawer-actions').getByText('删除本地').click()
+  await expect(page.locator('.bookmark-card').filter({ hasText: 'v2 本地收藏' })).toHaveCount(0, {
+    timeout: 15000
+  })
+})
+
+test('bulk hide and undo works', async () => {
+  await page.locator('.search-box input').fill('')
+  await page.waitForTimeout(300)
+  const cards = page.locator('.bookmark-card')
+  await cards.nth(0).click({ modifiers: ['Control'] })
+  await cards.nth(1).click({ modifiers: ['Control'] })
+  await expect(page.locator('.bulk-bar')).toContainText('已选 2 项')
+  await page.locator('.bulk-actions').getByText('隐藏', { exact: true }).click()
+  await page.waitForTimeout(500)
+  await page.locator('.side-row').filter({ hasText: '已隐藏' }).click()
+  await expect(page.locator('.bookmark-card')).toHaveCount(2)
+  await page.keyboard.press('Control+z')
+  await page.waitForTimeout(500)
+  await expect(page.locator('.bookmark-card')).toHaveCount(0)
+  await page.locator('.side-row').filter({ hasText: '全部收藏' }).click()
+  await page.waitForTimeout(300)
+})
+
+test('creates a collection, adds selected items and saves a view', async () => {
+  await page.locator('.side-section').filter({ hasText: '集合' }).getByText('新建', { exact: true }).click()
+  const modal = page.locator('.collection-modal')
+  await modal.locator('input').first().fill('V2 测试集合')
+  await modal.getByText('创建', { exact: true }).click()
+  await expect(page.locator('.sidebar')).toContainText('V2 测试集合')
+  await page.keyboard.press('Escape')
+
+  await page.locator('.side-row').filter({ hasText: '全部收藏' }).click()
+  await page.locator('.search-box input').fill('')
+  await page.waitForTimeout(300)
+  await page.locator('.bookmark-card').first().click({ modifiers: ['Control'] })
+  await page.locator('.bulk-actions').getByText('集合', { exact: true }).click()
+  const picker = page.locator('.collection-modal')
+  await picker.locator('.check-line').filter({ hasText: 'V2 测试集合' }).locator('input').check()
+  await picker.getByText('加入 1 个集合', { exact: false }).click()
+  await expect(page.locator('.sidebar')).toContainText('V2 测试集合')
+
+  await page.locator('.toolbar-button[title="保存当前视图"]').click()
+  const viewModal = page.locator('.save-view-modal')
+  await viewModal.locator('input').fill('V2 学习视图')
+  await viewModal.getByText('保存', { exact: true }).click()
+  await expect(page.locator('.sidebar')).toContainText('V2 学习视图')
+})
+
+test('renames a tag through the tag manager', async () => {
+  await page.locator('.side-section').filter({ hasText: '标签' }).getByText('管理', { exact: true }).click()
+  const manager = page.locator('.tag-manager')
+  await expect(manager).toBeVisible()
+  const row = manager.locator('.tag-manager-list li').filter({ hasText: '测试标签' }).first()
+  await expect(row).toHaveCount(1)
+  await row.locator('button[title="重命名"]').click()
+  const input = manager.locator('.tag-rename-form input')
+  await input.fill('改名标签')
+  await input.press('Enter')
+  await expect(page.locator('.tag-manager-list')).toContainText('改名标签', { timeout: 15000 })
+  await manager.locator('.modal-header .icon-button').click()
+})
+
+test('quick panel searches with pinyin and opens the result', async () => {
+  await page.evaluate(() => window.api.windows.openQuick())
+  const quick = await app.waitForEvent('window')
+  await quick.waitForSelector('.quick-search input', { timeout: 15000 })
+  await quick.locator('.quick-search input').fill('bendi')
+  await quick.waitForTimeout(500)
+  await expect(quick.locator('.quick-result')).toHaveCount(1)
+  await quick.locator('.quick-result').first().click()
+  await page.waitForTimeout(500)
+  const log = path.join(userData, 'open.log')
+  expect(fs.existsSync(log)).toBe(true)
+  expect(fs.readFileSync(log, 'utf8')).toContain('127.0.0.1')
+})
+
+test('opens settings and the efficiency section', async () => {
+  await page.locator('.toolbar-button[title="设置"]').click()
+  const settings = page.locator('.settings-modal')
+  await expect(settings).toBeVisible()
+  await settings.locator('.settings-tabs').getByText('快捷与小组件', { exact: true }).click()
+  await expect(settings.locator('.settings-content')).toContainText('快捷面板快捷键')
+  await expect(settings.locator('.settings-content')).toContainText('启用桌面小组件')
+  await settings.locator('.settings-header .icon-button').click()
+})
+
+test('opens the desktop widget and opens a pinned item', async () => {
+  const pinResult = await page.evaluate(async () => {
+    const snapshot = await window.api.bookmarks.get()
+    if (!snapshot.ok) return false
+    const item = snapshot.data.items.find((candidate) => !candidate.local.hidden)
+    if (!item) return false
+    const result = await window.api.library.update(item.key, { pinned: true })
+    return result.ok
+  })
+  expect(pinResult).toBe(true)
+  await page.evaluate(() => window.api.windows.toggleWidget())
+  await page.waitForTimeout(700)
+  const widget = app.windows().find((candidate) => candidate.url().includes('mode=widget'))
+  expect(Boolean(widget)).toBe(true)
+  if (!widget) return
+  await widget.waitForSelector('.widget-app', { timeout: 15000 })
+  await expect(widget.locator('.widget-item').first()).toBeVisible()
+  await widget.locator('.widget-item').first().click()
+  await page.waitForTimeout(400)
+  await widget.evaluate(() => window.api.windows.hideWidget())
 })

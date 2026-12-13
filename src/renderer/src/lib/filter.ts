@@ -8,7 +8,8 @@ export const EMPTY_VIEW: ViewState = {
   query: '',
   sort: 'default',
   groupByFolder: false,
-  pinnedOnly: false
+  pinnedOnly: false,
+  collectionId: null
 }
 
 export function flattenFolders(nodes: FolderNode[]): FolderNode[] {
@@ -33,6 +34,7 @@ export function viewKey(view: ViewState): string {
   const parts = [`smart:${view.smart}`]
   if (view.folderKey) parts.push(`folder:${view.folderKey}`)
   if (view.tag) parts.push(`tag:${view.tag}`)
+  if (view.collectionId) parts.push(`collection:${view.collectionId}`)
   if (view.sourceIds.length > 0) parts.push(`src:${[...view.sourceIds].sort().join(',')}`)
   return parts.join('|')
 }
@@ -85,7 +87,8 @@ export function queryTokens(query: string): string[] {
 export function baseFilter(
   items: BookmarkItem[],
   view: ViewState,
-  folder: FolderNode | null
+  folder: FolderNode | null,
+  collectionKeys?: Set<string> | null
 ): BookmarkItem[] {
   const tokens = queryTokens(view.query)
   return items.filter((item) => {
@@ -93,6 +96,7 @@ export function baseFilter(
     if (folder && !entryMatchesFolder(item, folder)) return false
     if (view.tag && !item.local.tags.includes(view.tag)) return false
     if (view.pinnedOnly && !item.local.pinned) return false
+    if (view.collectionId && collectionKeys && !collectionKeys.has(item.key)) return false
     if (tokens.length > 0) {
       const blob = searchBlob(item)
       if (!tokens.every((token) => blob.includes(token))) return false
@@ -107,30 +111,32 @@ export function smartFilter(
   duplicateKeys: Set<string>,
   health: Record<string, { status: string }>
 ): BookmarkItem[] {
+  if (smart === 'hidden') return items.filter((item) => item.local.hidden)
+  const visible = items.filter((item) => !item.local.hidden)
   switch (smart) {
     case 'all':
-      return items
+      return visible
     case 'recent-added':
-      return items.filter((item) => isRecent(item.addedAt))
+      return visible.filter((item) => isRecent(item.addedAt))
     case 'recent-opened':
-      return items.filter((item) => isRecent(item.local.lastOpenedAt))
+      return visible.filter((item) => isRecent(item.local.lastOpenedAt))
     case 'frequent':
-      return items.filter((item) => item.local.openCount > 0)
+      return visible.filter((item) => item.local.openCount > 0)
     case 'untagged':
-      return items.filter((item) => item.local.tags.length === 0 && !item.local.ai?.applied)
+      return visible.filter((item) => item.local.tags.length === 0 && !item.local.ai?.applied)
     case 'pinned':
-      return items.filter((item) => item.local.pinned)
+      return visible.filter((item) => item.local.pinned)
     case 'ai-suggested':
-      return items.filter((item) => item.local.ai && !item.local.ai.applied)
+      return visible.filter((item) => item.local.ai && !item.local.ai.applied)
     case 'duplicates':
-      return items.filter((item) => duplicateKeys.has(item.key))
+      return visible.filter((item) => duplicateKeys.has(item.key))
     case 'broken':
-      return items.filter((item) => {
+      return visible.filter((item) => {
         const status = health[item.key]?.status
         return status === 'dead' || status === 'unreachable'
       })
     default:
-      return items
+      return visible
   }
 }
 
@@ -139,9 +145,10 @@ export function filterItems(
   view: ViewState,
   folder: FolderNode | null,
   duplicateKeys: Set<string>,
-  health: Record<string, { status: string }>
+  health: Record<string, { status: string }>,
+  collectionKeys?: Set<string> | null
 ): BookmarkItem[] {
-  return smartFilter(baseFilter(items, view, folder), view.smart, duplicateKeys, health)
+  return smartFilter(baseFilter(items, view, folder, collectionKeys), view.smart, duplicateKeys, health)
 }
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' })
@@ -212,7 +219,8 @@ export function computeSmartCounts(
     'pinned',
     'ai-suggested',
     'duplicates',
-    'broken'
+    'broken',
+    'hidden'
   ]
   const counts = {} as Record<SmartView, number>
   for (const view of views) {
@@ -224,6 +232,7 @@ export function computeSmartCounts(
 export function computeTagCounts(items: BookmarkItem[]): Array<{ tag: string; count: number }> {
   const counts = new Map<string, number>()
   for (const item of items) {
+    if (item.local.hidden) continue
     for (const tag of item.local.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
   }
   return [...counts.entries()]

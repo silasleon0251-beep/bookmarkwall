@@ -14,7 +14,7 @@ function makeItem(
   key: string,
   title: string,
   url: string,
-  overrides: Partial<BookmarkItem> & { tags?: string[]; pinned?: boolean; openCount?: number } = {}
+  overrides: Partial<BookmarkItem> & { tags?: string[]; pinned?: boolean; hidden?: boolean; openCount?: number } = {}
 ): BookmarkItem {
   return {
     key,
@@ -40,6 +40,7 @@ function makeItem(
       tags: overrides.tags ?? [],
       note: '',
       pinned: overrides.pinned ?? false,
+      hidden: overrides.hidden ?? false,
       openCount: overrides.openCount ?? 0,
       lastOpenedAt: null,
       cover: null,
@@ -113,5 +114,26 @@ describe('sorting and grouping', () => {
     const groups = groupItems(items, true)
     expect(groups).toHaveLength(1)
     expect(groups[0].label).toContain('收藏夹栏 / 编程')
+  })
+})
+
+describe('v2 hidden and collections', () => {
+  it('excludes hidden from normal views and exposes them in hidden view', () => {
+    const withHidden = [...items, makeItem('4', 'Hidden', 'https://hidden.example/', { hidden: true })]
+    const visible = filterItems(withHidden, { ...view, smart: 'all' }, null, new Set(), {})
+    expect(visible.map((item) => item.key)).not.toContain('4')
+    const hidden = filterItems(withHidden, { ...view, smart: 'hidden' }, null, new Set(), {})
+    expect(hidden.map((item) => item.key)).toEqual(['4'])
+    const counts = computeSmartCounts(withHidden, new Set(), {})
+    expect(counts.all).toBe(3)
+    expect(counts.hidden).toBe(1)
+  })
+
+  it('filters by collection membership and treats missing collection as empty', () => {
+    const collectionKeys = new Set(['1', '3'])
+    const filtered = filterItems(items, { ...view, collectionId: 'c1' }, null, new Set(), {}, collectionKeys)
+    expect(filtered.map((item) => item.key)).toEqual(['1', '3'])
+    const empty = filterItems(items, { ...view, collectionId: 'missing' }, null, new Set(), {}, new Set())
+    expect(empty).toHaveLength(0)
   })
 })

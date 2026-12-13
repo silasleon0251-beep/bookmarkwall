@@ -69,6 +69,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const health = isRecord(source.healthCheck) ? source.healthCheck : {}
   const ai = isRecord(source.ai) ? source.ai : {}
   const system = isRecord(source.system) ? source.system : {}
+  const widget = isRecord(source.widget) ? source.widget : {}
 
   const baseUrl = asString(ai.baseUrl, defaults.ai.baseUrl).trim()
   const model = asString(ai.model, defaults.ai.model).trim()
@@ -78,7 +79,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const preset = PRESETS.includes(ai.preset as AiPreset) ? (ai.preset as AiPreset) : defaults.ai.preset
 
   return {
-    version: 1,
+    version: 2,
     theme,
     density,
     sources: {
@@ -106,9 +107,17 @@ export function normalizeSettings(raw: unknown): AppSettings {
     },
     system: {
       hotkey: asString(system.hotkey, defaults.system.hotkey).trim() || defaults.system.hotkey,
+      quickHotkey: asString(system.quickHotkey, defaults.system.quickHotkey).trim(),
+      widgetHotkey: asString(system.widgetHotkey, defaults.system.widgetHotkey).trim(),
       closeToTray: asBool(system.closeToTray, defaults.system.closeToTray),
       startAtLogin: asBool(system.startAtLogin, defaults.system.startAtLogin),
       offline: asBool(system.offline, defaults.system.offline)
+    },
+    widget: {
+      enabled: asBool(widget.enabled, defaults.widget.enabled),
+      alwaysOnTop: asBool(widget.alwaysOnTop, defaults.widget.alwaysOnTop),
+      opacity: asNumber(widget.opacity, defaults.widget.opacity, 0.6, 1),
+      mode: widget.mode === 'recent' ? 'recent' : 'pinned'
     },
     firstRun: asBool(source.firstRun, defaults.firstRun)
   }

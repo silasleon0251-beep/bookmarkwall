@@ -12,6 +12,7 @@ export type SmartView =
   | 'ai-suggested'
   | 'duplicates'
   | 'broken'
+  | 'hidden'
 
 export type SortKey = 'default' | 'recent-added' | 'recent-opened' | 'frequent' | 'title' | 'custom'
 
@@ -38,6 +39,7 @@ export interface LocalItemMeta {
   tags: string[]
   note: string
   pinned: boolean
+  hidden: boolean
   openCount: number
   lastOpenedAt: string | null
   cover: string | null
@@ -78,8 +80,17 @@ export interface FolderNode {
   children: FolderNode[]
 }
 
-export type SourceKind = 'chromium' | 'imported' | 'custom'
-export type SourceBrowser = 'edge' | 'chrome' | 'chrome-backup' | 'quark' | 'doubao' | 'qianwen' | 'imported' | 'custom'
+export type SourceKind = 'chromium' | 'imported' | 'custom' | 'local'
+export type SourceBrowser =
+  | 'edge'
+  | 'chrome'
+  | 'chrome-backup'
+  | 'quark'
+  | 'doubao'
+  | 'qianwen'
+  | 'local'
+  | 'imported'
+  | 'custom'
 
 export interface SourceInfo {
   id: string
@@ -114,6 +125,42 @@ export interface Snapshot {
   health: Record<string, HealthInfo>
   shots: Record<string, string>
   orders: Record<string, string[]>
+  collections: Collection[]
+  savedViews: SavedView[]
+  hiddenCount: number
+}
+
+export interface Collection {
+  id: string
+  name: string
+  itemKeys: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SavedView {
+  id: string
+  name: string
+  view: ViewState
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LocalBookmark {
+  id: string
+  title: string
+  url: string
+  folderPath: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LocalBookmarkInput {
+  title?: string
+  url: string
+  folderPath?: string[]
+  tags?: string[]
+  note?: string
 }
 
 export interface DuplicateGroup {
@@ -142,7 +189,7 @@ export interface AiSettings {
 }
 
 export interface AppSettings {
-  version: 1
+  version: 2
   theme: ThemeMode
   density: Density
   sources: {
@@ -162,9 +209,17 @@ export interface AppSettings {
   ai: AiSettings
   system: {
     hotkey: string
+    quickHotkey: string
+    widgetHotkey: string
     closeToTray: boolean
     startAtLogin: boolean
     offline: boolean
+  }
+  widget: {
+    enabled: boolean
+    alwaysOnTop: boolean
+    opacity: number
+    mode: WidgetMode
   }
   firstRun: boolean
 }
@@ -256,11 +311,12 @@ export interface ExportResult {
 
 export interface TransferBundle {
   format: 'bookmarkwall-backup'
-  version: 1
+  version: number
   exportedAt: string
   settings?: Partial<AppSettings>
   library: unknown
   imported: unknown
+  local?: unknown
   health: unknown
 }
 
@@ -275,10 +331,26 @@ export interface ViewState {
   sort: SortKey
   groupByFolder: boolean
   pinnedOnly: boolean
+  collectionId: string | null
 }
 
 export interface HotkeyState {
   hotkey: string
   registered: boolean
   message?: string
+}
+
+export type HotkeyId = 'main' | 'quick' | 'widget'
+export type WidgetMode = 'pinned' | 'recent'
+export type WindowMode = 'main' | 'quick' | 'widget'
+
+export interface UndoState {
+  available: boolean
+  label: string | null
+  count: number
+}
+
+export interface UndoResult {
+  label: string
+  snapshot: Snapshot
 }

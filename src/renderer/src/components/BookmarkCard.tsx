@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 import type { BookmarkItem, Density, HealthInfo, SourceInfo } from '@shared/types'
 import { useSortable } from '@dnd-kit/sortable'
 import { AlertTriangle, ExternalLink, GripVertical, Image, Info, Loader2, Pin, Sparkles } from 'lucide-react'
@@ -15,8 +15,11 @@ interface BookmarkCardProps {
   dragEnabled: boolean
   hoverPreview: boolean
   offline: boolean
+  selected: boolean
+  selectionMode: boolean
   onOpen: (item: BookmarkItem) => void
   onSelect: (item: BookmarkItem) => void
+  onSelectToggle: (item: BookmarkItem, event: ReactMouseEvent) => void
   onUpdate: (key: string, patch: Partial<BookmarkItem['local']>) => void
   onScreenshot: (item: BookmarkItem, force?: boolean) => void
 }
@@ -33,8 +36,11 @@ export default function BookmarkCard({
   dragEnabled,
   hoverPreview,
   offline,
+  selected,
+  selectionMode,
   onOpen,
   onSelect,
+  onSelectToggle,
   onUpdate,
   onScreenshot
 }: BookmarkCardProps): JSX.Element {
@@ -88,9 +94,15 @@ export default function BookmarkCard({
       style={style}
       data-card-key={item.key}
       tabIndex={0}
-      className={`bookmark-card ${density} ${isDragging ? 'dragging' : ''}`}
-      onClick={() => {
-        if (!isDragging) onOpen(item)
+      className={`bookmark-card ${density} ${isDragging ? 'dragging' : ''} ${selected ? 'selected' : ''} ${item.local.hidden ? 'hidden-card' : ''}`}
+      aria-selected={selected}
+      onClick={(event) => {
+        if (isDragging) return
+        if (selectionMode || event.ctrlKey || event.metaKey || event.shiftKey) {
+          onSelectToggle(item, event)
+        } else {
+          onOpen(item)
+        }
       }}
       onContextMenu={(event) => {
         event.preventDefault()
@@ -130,6 +142,19 @@ export default function BookmarkCard({
         )}
 
         <div className="cover-shade" />
+
+        <div className="card-select">
+          <input
+            type="checkbox"
+            checked={selected}
+            aria-label={`选择 ${item.title}`}
+            onChange={() => undefined}
+            onClick={(event) => {
+              event.stopPropagation()
+              onSelectToggle(item, event as unknown as ReactMouseEvent)
+            }}
+          />
+        </div>
 
         <div className="card-top-actions">
           {dragEnabled && (
@@ -248,6 +273,7 @@ export default function BookmarkCard({
               />
             ))}
             {sources.length > 3 && <span className="source-more">+{sources.length - 3}</span>}
+            {sources.some((source) => source.browser === 'local') && <span className="local-badge">本地</span>}
           </div>
 
           <div className="card-tags">

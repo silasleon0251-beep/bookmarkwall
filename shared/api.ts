@@ -4,23 +4,30 @@ import type {
   AiSuggestion,
   AppInfo,
   BackupInfo,
+  Collection,
   DuplicateGroup,
   ExportResult,
   HealthProgressEvent,
+  HotkeyId,
   HotkeyState,
   ImportResult,
   IpcResult,
+  LocalBookmarkInput,
   LocalItemMeta,
   OpenResult,
+  SavedView,
   ScreenshotEvent,
   SettingsView,
   Snapshot,
-  TransferBundle
+  TransferBundle,
+  UndoResult,
+  UndoState,
+  ViewState
 } from './types'
 
 export interface SettingsSetResult {
   settings: SettingsView['settings']
-  hotkey: HotkeyState
+  hotkeys: Record<HotkeyId, HotkeyState>
 }
 
 export interface MetaUpdateResult {
@@ -48,10 +55,23 @@ export interface AiClassifyResult {
   suggestions: AiSuggestion[]
 }
 
+export interface WidgetToggleResult {
+  visible: boolean
+  enabled: boolean
+}
+
 export interface BookmarkWallApi {
   settings: {
     get(): Promise<IpcResult<SettingsView['settings']>>
     set(patch: Record<string, unknown>): Promise<IpcResult<SettingsSetResult>>
+  }
+  windows: {
+    openMain(): Promise<IpcResult<{ shown: boolean }>>
+    openQuick(): Promise<IpcResult<{ shown: boolean }>>
+    hideQuick(): Promise<IpcResult<{ hidden: boolean }>>
+    toggleWidget(): Promise<IpcResult<WidgetToggleResult>>
+    hideWidget(): Promise<IpcResult<{ hidden: boolean }>>
+    setWidgetAlwaysOnTop(value: boolean): Promise<IpcResult<WidgetToggleResult>>
   }
   sources: {
     list(): Promise<IpcResult<Snapshot['sources']>>
@@ -66,7 +86,35 @@ export interface BookmarkWallApi {
   library: {
     update(key: string, patch: Partial<LocalItemMeta>): Promise<IpcResult<MetaUpdateResult>>
     bulkUpdate(keys: string[], patch: Partial<LocalItemMeta>): Promise<IpcResult<Snapshot>>
+    bulkTags(keys: string[], add: string[], remove: string[]): Promise<IpcResult<Snapshot>>
+    renameTag(from: string, to: string): Promise<IpcResult<Snapshot>>
+    mergeTags(sources: string[], target: string): Promise<IpcResult<Snapshot>>
+    deleteTag(tag: string): Promise<IpcResult<Snapshot>>
     saveOrder(viewKey: string, keys: string[]): Promise<IpcResult<{ saved: boolean }>>
+  }
+  local: {
+    create(input: LocalBookmarkInput): Promise<IpcResult<Snapshot>>
+    update(
+      id: string,
+      patch: { title?: string; url?: string; folderPath?: string[]; tags?: string[]; note?: string }
+    ): Promise<IpcResult<Snapshot>>
+    delete(id: string): Promise<IpcResult<Snapshot>>
+  }
+  collections: {
+    create(name: string): Promise<IpcResult<Snapshot>>
+    update(id: string, patch: { name?: string }): Promise<IpcResult<Snapshot>>
+    delete(id: string): Promise<IpcResult<Snapshot>>
+    addItems(ids: string[], keys: string[]): Promise<IpcResult<Snapshot>>
+    removeItems(ids: string[], keys: string[]): Promise<IpcResult<Snapshot>>
+  }
+  savedViews: {
+    create(name: string, view: ViewState): Promise<IpcResult<Snapshot>>
+    update(id: string, patch: { name?: string; view?: ViewState }): Promise<IpcResult<Snapshot>>
+    delete(id: string): Promise<IpcResult<Snapshot>>
+  }
+  undo: {
+    state(): Promise<IpcResult<UndoState>>
+    pop(): Promise<IpcResult<UndoResult>>
   }
   open: {
     url(url: string, key?: string): Promise<IpcResult<OpenUrlResult>>
@@ -104,13 +152,15 @@ export interface BookmarkWallApi {
     openDataFolder(): Promise<IpcResult<{ opened: boolean }>>
     openLogFolder(): Promise<IpcResult<{ opened: boolean }>>
     quit(): Promise<IpcResult<{ quitting: boolean }>>
-    hotkey(hotkey: string): Promise<IpcResult<HotkeyState>>
   }
   events: {
     onBookmarksChanged(callback: (snapshot: Snapshot) => void): () => void
+    onSettingsChanged(callback: (settings: SettingsView['settings']) => void): () => void
     onScreenshot(callback: (event: ScreenshotEvent) => void): () => void
     onHealthProgress(callback: (event: HealthProgressEvent) => void): () => void
     onAiProgress(callback: (event: AiProgressEvent) => void): () => void
     onOpenSettings(callback: () => void): () => void
   }
 }
+
+export type { Collection, SavedView }

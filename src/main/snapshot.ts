@@ -6,6 +6,7 @@ import type { AppSettings, Snapshot, SourceInfo } from '@shared/types'
 import type { HealthStore } from './store/health'
 import type { ImportedStore } from './store/imported'
 import type { LibraryStore } from './store/library'
+import type { LocalStore } from './store/local'
 import type { SettingsStore } from './store/settings'
 import { detectSources } from './sources/detect'
 import { scanSources } from './sources/read'
@@ -18,6 +19,7 @@ export interface SnapshotDeps {
   library: LibraryStore
   health: HealthStore
   imported: ImportedStore
+  local: LocalStore
 }
 
 function localAppData(): string {
@@ -80,6 +82,25 @@ export class SnapshotBuilder {
       entries.push(...importedEntries)
     }
 
+    const localEntries = this.deps.local.toRawEntries()
+    if (localEntries.length > 0) {
+      const enabled = settings.sources.overrides['local'] ?? true
+      sources.push({
+        id: 'local',
+        label: '本地书签',
+        browser: 'local',
+        profile: '',
+        filePath: this.deps.paths.localFile,
+        enabled,
+        available: true,
+        fromBackup: false,
+        kind: 'local',
+        count: localEntries.length,
+        mtime: new Date().toISOString()
+      })
+      entries.push(...localEntries)
+    }
+
     const enabledIds = new Set(sources.filter((source) => source.enabled).map((source) => source.id))
     const enabledEntries = entries.filter((entry) => enabledIds.has(entry.sourceId))
     const enabledSources = sources.filter((source) => source.enabled)
@@ -105,7 +126,10 @@ export class SnapshotBuilder {
       warnings,
       health: this.deps.health.getMap(),
       shots: collectShots(items, this.deps.paths.shotDir),
-      orders: this.deps.library.data.orders
+      orders: this.deps.library.data.orders,
+      collections: this.deps.library.data.collections,
+      savedViews: this.deps.library.data.savedViews,
+      hiddenCount: items.filter((item) => item.local.hidden).length
     }
     this.snapshot = snapshot
     logWarn('snapshot built', {
