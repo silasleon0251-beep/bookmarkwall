@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -17,6 +18,8 @@ namespace BookmarkWall.Host
         private readonly Font _smallFont = new Font("Segoe UI", 8.5f);
         private readonly Font _iconFont = new Font("Segoe UI", 10f, FontStyle.Bold);
         private readonly Font _starFont = new Font("Segoe UI", 9f, FontStyle.Bold);
+        private readonly StringFormat _ellipsis = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
+        private readonly StringFormat _center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         private const int RowHeight = 46;
 
         public event Action<WidgetIndexItem> OpenRequested;
@@ -56,6 +59,7 @@ namespace BookmarkWall.Host
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.Clear(BackColor);
             if (_items.Count == 0)
             {
@@ -102,25 +106,22 @@ namespace BookmarkWall.Host
             else
             {
                 var letter = string.IsNullOrWhiteSpace(item.Domain) ? "?" : item.Domain.Substring(0, 1).ToUpperInvariant();
-                TextRenderer.DrawText(g, letter, _iconFont, iconRect,
-                    Color.FromArgb(45, 84, 160), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                using (var brush = new SolidBrush(Color.FromArgb(45, 84, 160)))
+                    g.DrawString(letter, _iconFont, brush, iconRect, _center);
             }
 
-            var titleRect = new Rectangle(row.X + 48, row.Y + 7, row.Width - 92, 20);
-            TextRenderer.DrawText(g, item.Title ?? "", Font, titleRect,
-                Color.FromArgb(233, 238, 251),
-                TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            using (var brush = new SolidBrush(Color.FromArgb(226, 235, 249)))
+                g.DrawString(item.Title ?? "", Font, brush, new RectangleF(row.X + 48, row.Y + 7, row.Width - 92, 20), _ellipsis);
 
             var sub = string.IsNullOrWhiteSpace(item.Domain) ? (item.Url ?? "") : item.Domain;
             var tags = item.Tags != null && item.Tags.Count > 0 ? "  ·  " + string.Join(" / ", item.Tags.Take(2)) : "";
-            TextRenderer.DrawText(g, sub + tags, _smallFont, new Rectangle(row.X + 48, row.Y + 25, row.Width - 92, 15),
-                Color.FromArgb(126, 139, 161), TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            using (var brush = new SolidBrush(Color.FromArgb(140, 154, 178)))
+                g.DrawString(sub + tags, _smallFont, brush, new RectangleF(row.X + 48, row.Y + 25, row.Width - 92, 15), _ellipsis);
 
             if (item.Pinned)
             {
-                TextRenderer.DrawText(g, "★", _starFont,
-                    new Rectangle(row.Right - 30, row.Y + 14, 18, 18), Color.FromArgb(251, 191, 36),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                using (var brush = new SolidBrush(Color.FromArgb(251, 191, 36)))
+                    g.DrawString("★", _starFont, brush, new RectangleF(row.Right - 30, row.Y + 14, 18, 18), _center);
             }
         }
 
@@ -236,6 +237,8 @@ namespace BookmarkWall.Host
                 _smallFont.Dispose();
                 _iconFont.Dispose();
                 _starFont.Dispose();
+                _ellipsis.Dispose();
+                _center.Dispose();
             }
             base.Dispose(disposing);
         }

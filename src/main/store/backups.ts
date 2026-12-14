@@ -9,6 +9,7 @@ export interface BackupPayload {
   local?: unknown
   health: unknown
   settings?: unknown
+  icons?: Record<string, string>
 }
 
 function timestamp(): string {
@@ -20,13 +21,14 @@ export function createBackup(dir: string, payload: BackupPayload): BackupInfo | 
   const fileName = `backup-${timestamp()}-${Date.now() % 1000}.json`
   const bundle: TransferBundle = {
     format: 'bookmarkwall-backup',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     settings: (payload.settings ?? undefined) as TransferBundle['settings'],
     library: payload.library,
     imported: payload.imported,
     local: payload.local,
-    health: payload.health
+    health: payload.health,
+    icons: payload.icons
   }
   try {
     writeJsonAtomic(path.join(dir, fileName), bundle)

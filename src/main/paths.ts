@@ -20,6 +20,7 @@ export interface AppPaths {
   faviconDir: string
   shotDir: string
   coverDir: string
+  iconDir: string
   logDir: string
 }
 
@@ -44,6 +45,7 @@ export function resolveAppPaths(userData: string): AppPaths {
     faviconDir: path.join(cacheDir, 'favicons'),
     shotDir: path.join(cacheDir, 'shots'),
     coverDir: path.join(cacheDir, 'covers'),
+    iconDir: path.join(userData, 'icons'),
     logDir: path.join(userData, 'logs')
   }
 }
@@ -57,6 +59,7 @@ export function ensureAppPaths(paths: AppPaths): void {
     paths.faviconDir,
     paths.shotDir,
     paths.coverDir,
+    paths.iconDir,
     paths.logDir
   ]) {
     ensureDir(dir)

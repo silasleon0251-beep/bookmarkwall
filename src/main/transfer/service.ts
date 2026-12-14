@@ -47,14 +47,33 @@ function backupPayload(deps: TransferDeps): {
   local: unknown
   health: unknown
   settings: unknown
+  icons: Record<string, string>
 } {
   return {
     library: deps.library.data,
     imported: deps.imported.data,
     local: deps.local.data,
     health: deps.health.data,
-    settings: deps.settings.view()
+    settings: deps.settings.view(),
+    icons: collectIconFiles(deps)
   }
+}
+
+function collectIconFiles(deps: TransferDeps): Record<string, string> {
+  const icons: Record<string, string> = {}
+  const names = new Set<string>()
+  for (const meta of Object.values(deps.library.data.items)) {
+    if (meta?.icon) names.add(path.basename(meta.icon))
+  }
+  for (const name of names) {
+    try {
+      const file = path.join(deps.paths.iconDir, name)
+      if (fs.existsSync(file)) icons[name] = fs.readFileSync(file).toString('base64')
+    } catch {
+      /* best effort */
+    }
+  }
+  return icons
 }
 
 export function ensureDailyBackup(deps: TransferDeps): void {
@@ -103,13 +122,14 @@ export class TransferService {
     if (!file) return { path: '', count: 0 }
     const bundle: TransferBundle = {
       format: 'bookmarkwall-backup',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       settings: this.deps.settings.view() as unknown as TransferBundle['settings'],
       library: this.deps.library.data,
       imported: this.deps.imported.data,
       local: this.deps.local.data,
-      health: this.deps.health.data
+      health: this.deps.health.data,
+      icons: collectIconFiles(this.deps)
     }
     writeJsonAtomic(file, bundle)
     return { path: file, count: snapshot.items.length }
@@ -171,6 +191,17 @@ export class TransferService {
       }
     }
     this.deps.health.replaceAll(cleaned)
+    if (bundle.icons && typeof bundle.icons === 'object') {
+      ensureDir(this.deps.paths.iconDir)
+      for (const [name, data] of Object.entries(bundle.icons)) {
+        if (!/^[a-z0-9-]+\.(png|ico|webp)$/i.test(name) || typeof data !== 'string') continue
+        try {
+          fs.writeFileSync(path.join(this.deps.paths.iconDir, name), Buffer.from(data, 'base64'))
+        } catch {
+          /* ignore corrupt icon payload */
+        }
+      }
+    }
     logWarn('backup restored', { id })
     return this.deps.refresh()
   }

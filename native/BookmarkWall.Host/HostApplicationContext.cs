@@ -364,6 +364,10 @@ namespace BookmarkWall.Host
                 _widget.Hide();
                 _widget.Dispose();
                 _widget = null;
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                NativeMethods.TrimWorkingSet();
             }
             if (_capsule != null && !_capsule.IsDisposed)
             {
@@ -379,6 +383,10 @@ namespace BookmarkWall.Host
             };
             _capsule.Show();
             _capsule.ApplySettings();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            NativeMethods.TrimWorkingSet();
         }
 
         private void CollapseWidget()

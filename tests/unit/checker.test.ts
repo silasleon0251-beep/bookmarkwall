@@ -30,6 +30,7 @@ function item(key: string, url: string, scheme: BookmarkItem['scheme']): Bookmar
       openCount: 0,
       lastOpenedAt: null,
       cover: null,
+      icon: null,
       ai: null
     }
   }

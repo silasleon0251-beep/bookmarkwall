@@ -254,7 +254,43 @@ export default function SettingsModal({
           ))}
         </div>
       </Row>
-      <Row title="卡片密度" description="紧凑模式一屏显示更多收藏">
+      <Row title="卡片大小" description="主界面默认大卡片；可随时在“更多”里切换">
+        <div className="segmented">
+          {(['large', 'medium', 'small'] as const).map((size) => (
+            <button
+              key={size}
+              type="button"
+              className={settings.cardSize === size ? 'on' : ''}
+              onClick={() => void applyPatch({ cardSize: size })}
+            >
+              {size === 'large' ? '大' : size === 'medium' ? '中' : '小'}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row title="界面缩放" description="主界面文字、间距和整体布局（85%–125%）">
+        <input
+          type="range"
+          min={0.85}
+          max={1.25}
+          step={0.05}
+          value={settings.uiScale}
+          onChange={(event) => void applyPatch({ uiScale: Number(event.target.value) }, '')}
+        />
+        <span className="range-value">{Math.round(settings.uiScale * 100)}%</span>
+      </Row>
+      <Row title="图标缩放" description="顶部栏、筛选抽屉和标签图标（不影响卡片大小）">
+        <input
+          type="range"
+          min={0.85}
+          max={1.25}
+          step={0.05}
+          value={settings.iconScale}
+          onChange={(event) => void applyPatch({ iconScale: Number(event.target.value) }, '')}
+        />
+        <span className="range-value">{Math.round(settings.iconScale * 100)}%</span>
+      </Row>
+      <Row title="卡片内边距" description="保留旧版舒适/紧凑的细节密度">
         <div className="segmented">
           {(['comfortable', 'compact'] as const).map((density) => (
             <button
@@ -617,6 +653,35 @@ export default function SettingsModal({
           <option value="recent">最近使用</option>
           <option value="all">全部收藏</option>
         </select>
+      </Row>
+      <Row title="小组件主题" description="图标网格的背景、文字和圆点配色">
+        <select
+          value={settings.widget.theme}
+          onChange={(event) =>
+            void applyPatch({ widget: { theme: event.target.value as typeof settings.widget.theme } })
+          }
+        >
+          <option value="system">跟随系统</option>
+          <option value="dark">深色</option>
+          <option value="light">浅色</option>
+          <option value="warm">暖色</option>
+          <option value="cool">冷色</option>
+          <option value="paper">纸感</option>
+        </select>
+      </Row>
+      <Row title="小组件图标大小" description="4 列 × 2 行图标网格的图标尺寸">
+        <div className="segmented">
+          {(['small', 'medium', 'large'] as const).map((size) => (
+            <button
+              key={size}
+              type="button"
+              className={settings.widget.iconSize === size ? 'on' : ''}
+              onClick={() => void applyPatch({ widget: { iconSize: size } })}
+            >
+              {size === 'small' ? '小' : size === 'medium' ? '中' : '大'}
+            </button>
+          ))}
+        </div>
       </Row>
     </div>
   )

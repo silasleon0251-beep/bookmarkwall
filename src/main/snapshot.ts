@@ -129,7 +129,11 @@ export class SnapshotBuilder {
       orders: this.deps.library.data.orders,
       collections: this.deps.library.data.collections,
       savedViews: this.deps.library.data.savedViews,
-      hiddenCount: items.filter((item) => item.local.hidden).length
+      hiddenCount: items.filter((item) => item.local.hidden).length,
+      localFolders: this.deps.library.data.localFolders,
+      folderAssignments: this.deps.library.data.folderAssignments,
+      pages: this.deps.library.data.pages,
+      pageOrder: this.deps.library.data.pageOrder
     }
     this.snapshot = snapshot
     logWarn('snapshot built', {

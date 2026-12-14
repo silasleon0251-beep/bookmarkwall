@@ -1,20 +1,6 @@
 import { useRef, type JSX, type KeyboardEvent, type MouseEvent } from 'react'
 import type { BookmarkItem, Density, HealthInfo, SourceInfo } from '@shared/types'
-import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent
-} from '@dnd-kit/core'
-import {
-  SortableContext,
-  arrayMove,
-  rectSortingStrategy,
-  sortableKeyboardCoordinates
-} from '@dnd-kit/sortable'
+import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable'
 import BookmarkCard from './BookmarkCard'
 import EmptyState from './EmptyState'
 import { formatNumber } from '../lib/format'
@@ -44,9 +30,13 @@ interface CardGridProps {
   onSelectToggle: (item: BookmarkItem, event: MouseEvent) => void
   onUpdate: (key: string, patch: Partial<BookmarkItem['local']>) => void
   onScreenshot: (item: BookmarkItem, force?: boolean) => void
-  onReorder: (keys: string[]) => void
   onResetFilters: () => void
   onOpenSettings: () => void
+  onContextMenu: (item: BookmarkItem, event: MouseEvent) => void
+  onTagContext: (tag: string, item: BookmarkItem, event: MouseEvent) => void
+  onBlankContextMenu: (event: MouseEvent) => void
+  onGroupContextMenu: (group: ItemGroup, event: MouseEvent) => void
+  collapsedGroups: Set<string>
 }
 
 export default function CardGrid({
@@ -68,25 +58,16 @@ export default function CardGrid({
   onSelectToggle,
   onUpdate,
   onScreenshot,
-  onReorder,
   onResetFilters,
-  onOpenSettings
+  onOpenSettings,
+  onContextMenu,
+  onTagContext,
+  onBlankContextMenu,
+  onGroupContextMenu,
+  collapsedGroups
 }: CardGridProps): JSX.Element {
   const gridRef = useRef<HTMLDivElement>(null)
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  )
   const keyList = items.map((item) => item.key)
-
-  const handleDragEnd = (event: DragEndEvent): void => {
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    const oldIndex = keyList.indexOf(String(active.id))
-    const newIndex = keyList.indexOf(String(over.id))
-    if (oldIndex < 0 || newIndex < 0) return
-    onReorder(arrayMove(keyList, oldIndex, newIndex))
-  }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const target = event.target as HTMLElement
@@ -134,7 +115,14 @@ export default function CardGrid({
 
   if (items.length === 0) {
     return (
-      <div className="grid-scroll">
+      <div
+        className="grid-scroll"
+        onContextMenu={(event) => {
+          if ((event.target as HTMLElement).closest('button, input, textarea')) return
+          event.preventDefault()
+          onBlankContextMenu(event)
+        }}
+      >
         <EmptyState onResetFilters={onResetFilters} onOpenSettings={onOpenSettings} />
       </div>
     )
@@ -161,30 +149,46 @@ export default function CardGrid({
           onSelectToggle={onSelectToggle}
           onUpdate={onUpdate}
           onScreenshot={onScreenshot}
+          onContextMenu={onContextMenu}
+          onTagContext={onTagContext}
         />
       ))}
     </div>
   )
 
   return (
-    <div className="grid-scroll" ref={gridRef} onKeyDown={handleKeyDown}>
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-        <SortableContext items={keyList} strategy={rectSortingStrategy}>
-          {groupByFolder ? (
-            groups.map((group) => (
-              <section className="card-group" key={group.key}>
-                <header className="group-header">
-                  <h2>{group.label}</h2>
-                  <span>{formatNumber(group.items.length)} 条</span>
-                </header>
-                {renderGrid(group.items)}
-              </section>
-            ))
-          ) : (
-            renderGrid(items)
-          )}
-        </SortableContext>
-      </DndContext>
+    <div
+      className="grid-scroll"
+      ref={gridRef}
+      onKeyDown={handleKeyDown}
+      onContextMenu={(event) => {
+        if ((event.target as HTMLElement).closest('.bookmark-card, button, input, textarea, a, .group-header')) return
+        event.preventDefault()
+        onBlankContextMenu(event)
+      }}
+    >
+      <SortableContext items={keyList} strategy={rectSortingStrategy}>
+        {groupByFolder ? (
+          groups.map((group) => (
+            <section className="card-group" key={group.key}>
+              <header
+                className="group-header"
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onGroupContextMenu(group, event)
+                }}
+              >
+                <h2>{group.label}</h2>
+                <span>{formatNumber(group.items.length)} 条{collapsedGroups.has(group.key) ? ' · 已折叠' : ''}</span>
+              </header>
+              {!collapsedGroups.has(group.key) && renderGrid(group.items)}
+            </section>
+          ))
+        ) : (
+          renderGrid(items)
+        )}
+      </SortableContext>
     </div>
   )
 }

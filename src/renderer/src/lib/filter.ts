@@ -1,4 +1,4 @@
-import type { BookmarkItem, FolderNode, SmartView, SourceInfo, ViewState } from '@shared/types'
+import type { BookmarkItem, FolderNode, LocalFolder, Page, SmartView, SourceInfo, ViewState } from '@shared/types'
 
 export const EMPTY_VIEW: ViewState = {
   smart: 'all',
@@ -9,7 +9,10 @@ export const EMPTY_VIEW: ViewState = {
   sort: 'default',
   groupByFolder: false,
   pinnedOnly: false,
-  collectionId: null
+  collectionId: null,
+  pageId: 'all',
+  localFolderId: null,
+  groupMode: 'browser'
 }
 
 export function flattenFolders(nodes: FolderNode[]): FolderNode[] {
@@ -32,11 +35,73 @@ export function findFolder(nodes: FolderNode[], key: string | null): FolderNode 
 export function viewKey(view: ViewState): string {
   if (view.query) return `query:${view.smart}`
   const parts = [`smart:${view.smart}`]
+  if (view.pageId !== 'all') parts.push(`page:${view.pageId}`)
+  if (view.localFolderId) parts.push(`localfolder:${view.localFolderId}`)
   if (view.folderKey) parts.push(`folder:${view.folderKey}`)
   if (view.tag) parts.push(`tag:${view.tag}`)
   if (view.collectionId) parts.push(`collection:${view.collectionId}`)
   if (view.sourceIds.length > 0) parts.push(`src:${[...view.sourceIds].sort().join(',')}`)
+  if (view.groupMode === 'local') parts.push('group:local')
   return parts.join('|')
+}
+
+export function localFolderDescendants(folders: LocalFolder[], rootId: string): string[] {
+  const ids = new Set<string>([rootId])
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const folder of folders) {
+      if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
+        ids.add(folder.id)
+        changed = true
+      }
+    }
+  }
+  return [...ids]
+}
+
+export function localFolderPath(folders: LocalFolder[], id: string | null): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  let cursor = id
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor)
+    const folder = folders.find((item) => item.id === cursor)
+    if (!folder) break
+    result.unshift(folder.name)
+    cursor = folder.parentId
+  }
+  return result
+}
+
+export function filterByPage(items: BookmarkItem[], pages: Page[], pageId: string): BookmarkItem[] {
+  if (pageId === 'all') return items
+  const page = pages.find((item) => item.id === pageId)
+  if (!page) return []
+  const allowed = new Set(page.itemKeys)
+  return items.filter((item) => allowed.has(item.key))
+}
+
+export function filterByLocalFolder(
+  items: BookmarkItem[],
+  assignments: Record<string, string>,
+  folders: LocalFolder[],
+  localFolderId: string | null
+): BookmarkItem[] {
+  if (!localFolderId) return items
+  const allowed = new Set(localFolderDescendants(folders, localFolderId))
+  return items.filter((item) => {
+    const folderId = assignments[item.key]
+    return Boolean(folderId && allowed.has(folderId))
+  })
+}
+
+export function orderByPage(items: BookmarkItem[], pages: Page[], pageId: string): BookmarkItem[] {
+  if (pageId === 'all') return items
+  const page = pages.find((item) => item.id === pageId)
+  if (!page) return items
+  const index = new Map(page.itemKeys.map((key, position) => [key, position]))
+  return [...items].sort((a, b) => (index.get(a.key) ?? 999999) - (index.get(b.key) ?? 999999))
 }
 
 function timeValue(iso: string | null): number {
@@ -191,13 +256,25 @@ export interface ItemGroup {
   items: BookmarkItem[]
 }
 
-export function groupItems(items: BookmarkItem[], groupByFolder: boolean): ItemGroup[] {
+export function groupItems(
+  items: BookmarkItem[],
+  groupByFolder: boolean,
+  groupMode: ViewState['groupMode'] = 'browser',
+  localFolders: LocalFolder[] = [],
+  folderAssignments: Record<string, string> = {}
+): ItemGroup[] {
   if (!groupByFolder) return [{ key: 'all', label: '', items }]
   const groups = new Map<string, ItemGroup>()
   for (const item of items) {
     const primary = item.entries[0]
-    const label = primary ? `${primary.sourceLabel} · ${primary.folderPath.join(' / ')}` : '未分类'
-    const key = primary ? `${primary.sourceId}|${primary.folderPath.join('\u0001')}` : 'unknown'
+    let key = primary ? `${primary.sourceId}|${primary.folderPath.join('\u0001')}` : 'unknown'
+    let label = primary ? `${primary.sourceLabel} · ${primary.folderPath.join(' / ')}` : '未分类'
+    if (groupMode === 'local') {
+      const folderId = folderAssignments[item.key] ?? null
+      const folder = folderId ? localFolders.find((candidate) => candidate.id === folderId) : null
+      key = folder ? `local:${folder.id}` : 'local:unassigned'
+      label = folder ? `我的文件夹 · ${localFolderPath(localFolders, folder.id).join(' / ')}` : '我的文件夹 · 未归属'
+    }
     const group = groups.get(key) ?? { key, label, items: [] }
     group.items.push(item)
     groups.set(key, group)

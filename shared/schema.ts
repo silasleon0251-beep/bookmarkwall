@@ -20,6 +20,7 @@ export const localMetaSchema = z.object({
   openCount: z.number().int().nonnegative().catch(0),
   lastOpenedAt: z.string().nullable().catch(null),
   cover: z.string().nullable().catch(null),
+  icon: z.string().nullable().catch(null),
   ai: aiMetaSchema.nullable().catch(null)
 })
 
@@ -40,7 +41,10 @@ export const savedViewStateSchema = z.object({
   sort: z.enum(['default', 'recent-added', 'recent-opened', 'frequent', 'title', 'custom']).catch('default'),
   groupByFolder: z.boolean().catch(false),
   pinnedOnly: z.boolean().catch(false),
-  collectionId: z.string().nullable().catch(null)
+  collectionId: z.string().nullable().catch(null),
+  pageId: z.string().catch('all'),
+  localFolderId: z.string().nullable().catch(null),
+  groupMode: z.enum(['browser', 'local']).catch('browser')
 })
 
 export const savedViewSchema = z.object({
@@ -58,7 +62,11 @@ export const librarySchema = z.object({
   orders: z.record(z.string(), z.array(z.string())).catch({}),
   tagVocabulary: z.array(z.string()).catch([]),
   collections: z.array(z.unknown()).catch([]),
-  savedViews: z.array(z.unknown()).catch([])
+  savedViews: z.array(z.unknown()).catch([]),
+  localFolders: z.array(z.unknown()).catch([]),
+  folderAssignments: z.record(z.string(), z.string()).catch({}),
+  pages: z.array(z.unknown()).catch([]),
+  pageOrder: z.array(z.string()).catch([])
 })
 
 export const localBookmarkSchema = z.object({
@@ -122,6 +130,7 @@ const EMPTY_LOCAL: LocalItemMeta = {
   openCount: 0,
   lastOpenedAt: null,
   cover: null,
+  icon: null,
   ai: null
 }
 
@@ -137,6 +146,7 @@ export function normalizeLocalMeta(raw: unknown): LocalItemMeta {
     openCount: value.openCount ?? 0,
     lastOpenedAt: value.lastOpenedAt ?? null,
     cover: value.cover ?? null,
+    icon: value.icon ?? null,
     ai: (value.ai as AiMeta | null) ?? null
   }
 }

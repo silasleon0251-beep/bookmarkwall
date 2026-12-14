@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -39,7 +40,7 @@ namespace BookmarkWall.Host
         private readonly TextBox _search;
         private readonly ComboBox _viewBox;
         private readonly ComboBox _filterBox;
-        private readonly BookmarkList _list;
+        private readonly IconGrid _list;
         private readonly Label _status;
         private readonly Button _collapseButton;
         private readonly Button _pinButton;
@@ -154,7 +155,7 @@ namespace BookmarkWall.Host
             };
             Controls.Add(_filterBox);
 
-            _list = new BookmarkList(favicons) { OpenOnSingleClick = true };
+            _list = new IconGrid(favicons, index.Paths, settings.Widget);
             _list.OpenRequested += OnOpenRequested;
             _list.ContextRequested += OnRowContext;
             _list.KeyDown += OnListKeyDown;
@@ -170,12 +171,12 @@ namespace BookmarkWall.Host
             };
             Controls.Add(_status);
 
-            _collapseButton = MakeHeaderButton("⌄", "收起为挂件", (_, __) =>
+            _collapseButton = MakeHeaderButton("−", "收起为挂件", (_, __) =>
             {
                 if (_actions.CollapseWidget != null) _actions.CollapseWidget();
                 else SetDisplay(false, true);
             });
-            _pinButton = MakeHeaderButton("⌖", "切换窗口置顶", (_, __) =>
+            _pinButton = MakeHeaderButton("★", "切换窗口置顶", (_, __) =>
             {
                 TopMost = !TopMost;
                 if (_actions.SetAlwaysOnTop != null) _actions.SetAlwaysOnTop(TopMost);
@@ -280,8 +281,29 @@ namespace BookmarkWall.Host
             {
                 _state.SetStyle(_settings.Widget.CollapsedStyle);
             }
-            _pinButton.ForeColor = TopMost ? Color.FromArgb(251, 191, 36) : Color.FromArgb(139, 152, 174);
+            var palette = WidgetPalette.Resolve(_settings.Widget.Theme);
+            BackColor = palette.Background;
+            _search.BackColor = palette.Background2;
+            _search.ForeColor = palette.Text;
+            _viewBox.BackColor = palette.Background2;
+            _viewBox.ForeColor = palette.Text;
+            _filterBox.BackColor = palette.Background2;
+            _filterBox.ForeColor = palette.Text;
+            _status.ForeColor = palette.Muted;
+            _list.BackColor = palette.Background;
+            _list.ApplySettings();
+            foreach (var button in new[] { _collapseButton, _mainButton, _closeButton })
+            {
+                if (button == null) continue;
+                button.BackColor = palette.Background;
+                button.ForeColor = palette.Muted;
+                button.FlatAppearance.MouseOverBackColor = palette.Hover;
+            }
+            _pinButton.BackColor = palette.Background;
+            _pinButton.FlatAppearance.MouseOverBackColor = palette.Hover;
+            _pinButton.ForeColor = TopMost ? Color.FromArgb(251, 191, 36) : palette.Muted;
             if (!_expanded) SetDisplay(false, false);
+            Invalidate();
         }
 
         public void SetDisplay(bool expanded, bool persist)
@@ -373,6 +395,15 @@ namespace BookmarkWall.Host
                 {
                     options.Add(new FilterOption { Kind = "collection", Id = collection.Id, Label = "集合：" + collection.Name });
                 }
+                foreach (var folder in _index.Index.LocalFolders ?? new List<WidgetLocalFolder>())
+                {
+                    options.Add(new FilterOption
+                    {
+                        Kind = "localfolder",
+                        Id = folder.Id,
+                        Label = "我的文件夹：" + (folder.Path != null && folder.Path.Count > 0 ? string.Join(" / ", folder.Path) : folder.Name)
+                    });
+                }
                 _filterBox.Items.Clear();
                 foreach (var option in options) _filterBox.Items.Add(option);
                 var selected = previous == null ? 0 : Math.Max(0, options.FindIndex(o => o.Kind == previous.Kind && o.Id == previous.Id));
@@ -438,13 +469,13 @@ namespace BookmarkWall.Host
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var background = Color.FromArgb(13, 20, 34);
-            var border = Color.FromArgb(56, 72, 98);
-            using (var brush = new SolidBrush(background))
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            var palette = WidgetPalette.Resolve(_settings.Widget.Theme);
+            using (var brush = new SolidBrush(palette.Background))
             using (var path = BookmarkList.RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), 14))
             {
                 g.FillPath(brush, path);
-                using (var pen = new Pen(border, 1))
+                using (var pen = new Pen(palette.Border, 1))
                 {
                     g.DrawPath(pen, path);
                 }
@@ -452,43 +483,45 @@ namespace BookmarkWall.Host
 
             if (!_expanded)
             {
-                DrawCollapsed(g);
+                DrawCollapsed(g, palette);
                 return;
             }
 
             var dot = new Rectangle(14, 17, 8, 8);
-            using (var brush = new LinearGradientBrush(dot, Color.FromArgb(106, 168, 255), Color.FromArgb(181, 123, 255), 45f))
+            using (var brush = new LinearGradientBrush(dot, palette.Accent, palette.Accent2, 45f))
             {
                 g.FillEllipse(brush, dot);
             }
-            TextRenderer.DrawText(g, "书签墙", _titleFont, new Rectangle(28, 8, 150, 28),
-                Color.FromArgb(219, 231, 255), TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            using (var pen = new Pen(Color.FromArgb(30, 42, 62), 1))
+            using (var brush = new SolidBrush(palette.Text))
+            using (var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                g.DrawString("书签墙", _titleFont, brush, new RectangleF(28, 8, 150, 28), format);
+            }
+            using (var pen = new Pen(Color.FromArgb(64, palette.Border), 1))
             {
                 g.DrawLine(pen, 0, HeaderHeight, Width, HeaderHeight);
                 g.DrawLine(pen, 0, Height - 28, Width, Height - 28);
             }
         }
 
-        private void DrawCollapsed(Graphics g)
+        private void DrawCollapsed(Graphics g, WidgetPalette palette)
         {
-            if (_state.State.CollapsedStyle == "icon") DrawIcon(g);
-            else DrawCapsule(g);
+            if (_state.State.CollapsedStyle == "icon") DrawIcon(g, palette);
+            else DrawCapsule(g, palette);
         }
 
-        private void DrawCapsule(Graphics g)
+        private void DrawCapsule(Graphics g, WidgetPalette palette)
         {
             var items = _index.Query("pinned", "all", null, "", false).Take(4).ToList();
             if (items.Count == 0) items = _index.Query("recent", "all", null, "", false).Take(4).ToList();
-            var x = 14;
-            using (var brush = new LinearGradientBrush(new Rectangle(14, 14, 16, 16), Color.FromArgb(106, 168, 255), Color.FromArgb(181, 123, 255), 45f))
+            using (var brush = new LinearGradientBrush(new Rectangle(14, 14, 16, 16), palette.Accent, palette.Accent2, 45f))
             {
                 g.FillEllipse(brush, new Rectangle(14, 14, 16, 16));
             }
-            x = 38;
+            var x = 38;
             foreach (var item in items.Take(3))
             {
-                using (var brush = new SolidBrush(Color.FromArgb(238, 243, 251)))
+                using (var brush = new SolidBrush(palette.Tile))
                 using (var path = BookmarkList.RoundRect(new Rectangle(x, 10, 24, 24), 6))
                 {
                     g.FillPath(brush, path);
@@ -498,17 +531,19 @@ namespace BookmarkWall.Host
                 x += 26;
             }
             var count = _index.Index.Items.Count(i => !i.Hidden);
-            TextRenderer.DrawText(g, count + " 条", _smallFont, new Rectangle(x + 2, 8, Width - x - 36, 28),
-                Color.FromArgb(139, 152, 174), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(g, "‹", _arrowFont, new Rectangle(Width - 32, 6, 22, 30),
-                Color.FromArgb(139, 152, 174), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (var brush = new SolidBrush(palette.Muted))
+            using (var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                g.DrawString(count + " 条", _smallFont, brush, new RectangleF(x + 2, 8, Width - x - 36, 28), format);
+                g.DrawString("‹", _arrowFont, brush, new RectangleF(Width - 32, 6, 22, 30), format);
+            }
         }
 
-        private void DrawIcon(Graphics g)
+        private void DrawIcon(Graphics g, WidgetPalette palette)
         {
             var items = _index.Query("pinned", "all", null, "", false).Take(1).ToList();
             var item = items.FirstOrDefault();
-            using (var brush = new SolidBrush(Color.FromArgb(238, 243, 251)))
+            using (var brush = new SolidBrush(palette.Tile))
             using (var path = BookmarkList.RoundRect(new Rectangle(8, 8, 40, 40), 10))
             {
                 g.FillPath(brush, path);
@@ -517,17 +552,21 @@ namespace BookmarkWall.Host
             {
                 var icon = _favicons.Get(item.FaviconKey);
                 if (icon != null) g.DrawImage(icon, 12, 12, 32, 32);
-                else TextRenderer.DrawText(g, "书", _arrowFont, new Rectangle(8, 8, 40, 40),
-                    Color.FromArgb(45, 84, 160), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                else
+                {
+                    using (var brush = new SolidBrush(palette.Accent))
+                    using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        g.DrawString("书", _arrowFont, brush, new RectangleF(8, 8, 40, 40), format);
+                }
             }
             var count = _index.Index.Items.Count(i => !i.Hidden);
-            using (var brush = new SolidBrush(Color.FromArgb(106, 168, 255)))
+            using (var brush = new SolidBrush(palette.Accent))
             {
                 g.FillEllipse(brush, new Rectangle(Width - 25, Height - 24, 19, 19));
             }
-            TextRenderer.DrawText(g, count > 99 ? "99+" : count.ToString(), _smallFont,
-                new Rectangle(Width - 27, Height - 24, 22, 19), Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (var brush = new SolidBrush(Color.White))
+            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(count > 99 ? "99+" : count.ToString(), _smallFont, brush, new RectangleF(Width - 27, Height - 24, 22, 19), format);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -685,18 +724,19 @@ namespace BookmarkWall.Host
 
         private Button MakeHeaderButton(string text, string tooltip, EventHandler onClick)
         {
+            var palette = WidgetPalette.Resolve(_settings.Widget.Theme);
             var button = new Button
             {
                 Text = text,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(13, 20, 34),
-                ForeColor = Color.FromArgb(139, 152, 174),
+                BackColor = palette.Background,
+                ForeColor = palette.Muted,
                 Font = new Font("Segoe UI Symbol", 10f),
                 TabStop = false,
                 TextAlign = ContentAlignment.MiddleCenter
             };
             button.FlatAppearance.BorderSize = 0;
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(31, 45, 66);
+            button.FlatAppearance.MouseOverBackColor = palette.Hover;
             button.AccessibleName = tooltip;
             button.Click += onClick;
             return button;

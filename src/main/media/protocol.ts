@@ -36,10 +36,12 @@ export function registerMediaProtocol(options: {
   favicons: FaviconService
   shotDir: string
   coverDir: string
+  iconDir: string
 }): void {
-  const { favicons, shotDir, coverDir } = options
+  const { favicons, shotDir, coverDir, iconDir } = options
   const shotRoot = path.resolve(shotDir)
   const coverRoot = path.resolve(coverDir)
+  const iconRoot = path.resolve(iconDir)
 
   protocol.handle('media', async (request) => {
     try {
@@ -63,6 +65,13 @@ export function registerMediaProtocol(options: {
         const name = path.basename(decodeURIComponent(url.pathname.replace(/^\//, '')))
         const file = path.resolve(coverRoot, name)
         if (!file.startsWith(`${coverRoot}${path.sep}`)) return notFound()
+        return fileResponse(file)
+      }
+      if (url.host === 'icon') {
+        const name = path.basename(decodeURIComponent(url.pathname.replace(/^\//, '')))
+        if (!/^[a-z0-9-]+\.(png|ico|webp)$/i.test(name)) return notFound()
+        const file = path.resolve(iconRoot, name)
+        if (!file.startsWith(`${iconRoot}${path.sep}`)) return notFound()
         return fileResponse(file)
       }
       return notFound()

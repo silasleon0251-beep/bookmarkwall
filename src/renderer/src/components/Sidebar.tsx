@@ -1,4 +1,4 @@
-import type { ComponentType, JSX } from 'react'
+import type { ComponentType, JSX, MouseEvent as ReactMouseEvent } from 'react'
 import type { BookmarkItem, Collection, SavedView, SmartView, Snapshot, SourceInfo, ViewState } from '@shared/types'
 import {
   AlertTriangle,
@@ -62,6 +62,8 @@ interface SidebarProps {
   onDeleteCollection: (collection: Collection) => void
   onDeleteSavedView: (saved: SavedView) => void
   onManageTags: () => void
+  onTagContext?: (tag: string, event: ReactMouseEvent) => void
+  onFolderContext?: (folderKey: string, event: ReactMouseEvent) => void
 }
 
 function SourceRow({
@@ -104,7 +106,9 @@ export default function Sidebar({
   onRenameCollection,
   onDeleteCollection,
   onDeleteSavedView,
-  onManageTags
+  onManageTags,
+  onTagContext,
+  onFolderContext
 }: SidebarProps): JSX.Element {
   const folders = flattenFolders(snapshot.folders)
   const tags = tagCounts.slice(0, 24)
@@ -283,6 +287,11 @@ export default function Sidebar({
                 className={`side-row folder-row ${view.folderKey === folder.key ? 'active' : ''}`}
                 style={{ paddingLeft: `${10 + Math.max(0, folder.path.length - 1) * 12}px` }}
                 onClick={() => onView({ folderKey: folder.key, collectionId: null })}
+                onContextMenu={(event) => {
+                  if (!onFolderContext) return
+                  event.preventDefault()
+                  onFolderContext(folder.key, event)
+                }}
                 title={`${folder.sourceLabel} / ${folder.path.join(' / ')}`}
               >
                 <span className="folder-bullet" />
@@ -308,6 +317,11 @@ export default function Sidebar({
                   type="button"
                   className={`tag-chip ${view.tag === entry.tag ? 'active' : ''}`}
                   onClick={() => onView({ tag: view.tag === entry.tag ? null : entry.tag, collectionId: null })}
+                  onContextMenu={(event) => {
+                    if (!onTagContext) return
+                    event.preventDefault()
+                    onTagContext(entry.tag, event)
+                  }}
                   title={`${entry.tag} · ${entry.count} 条`}
                 >
                   {entry.tag}

@@ -32,6 +32,7 @@ function item(): BookmarkItem {
       openCount: 3,
       lastOpenedAt: null,
       cover: null,
+      icon: null,
       ai: null
     }
   }
@@ -82,14 +83,18 @@ function snapshot(): Snapshot {
       }
     ],
     savedViews: [],
-    hiddenCount: 0
+    hiddenCount: 0,
+    localFolders: [],
+    folderAssignments: {},
+    pages: [],
+    pageOrder: []
   }
 }
 
 describe('widget index export', () => {
   it('exports compact item metadata, pinyin and search text', () => {
     const index = buildWidgetIndex(snapshot(), '0.3.0')
-    expect(index.schemaVersion).toBe(1)
+    expect(index.schemaVersion).toBe(2)
     expect(index.items).toHaveLength(1)
     const exported = index.items[0]
     expect(exported.key).toBe('key-1')

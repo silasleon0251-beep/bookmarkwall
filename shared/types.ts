@@ -1,5 +1,8 @@
 export type ThemeMode = 'system' | 'dark' | 'light'
 export type Density = 'comfortable' | 'compact'
+export type CardSize = 'large' | 'medium' | 'small'
+export type WidgetTheme = 'system' | 'dark' | 'light' | 'warm' | 'cool' | 'paper'
+export type WidgetIconSize = 'small' | 'medium' | 'large'
 export type Scheme = 'http' | 'https' | 'file' | 'mailto' | 'other'
 
 export type SmartView =
@@ -43,6 +46,7 @@ export interface LocalItemMeta {
   openCount: number
   lastOpenedAt: string | null
   cover: string | null
+  icon: string | null
   ai: AiMeta | null
 }
 
@@ -128,11 +132,38 @@ export interface Snapshot {
   collections: Collection[]
   savedViews: SavedView[]
   hiddenCount: number
+  localFolders: LocalFolder[]
+  folderAssignments: Record<string, string>
+  pages: Page[]
+  pageOrder: string[]
 }
 
 export interface Collection {
   id: string
   name: string
+  itemKeys: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LocalFolder {
+  id: string
+  name: string
+  parentId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PageBackground {
+  type: 'solid' | 'gradient'
+  colors: string[]
+}
+
+export interface Page {
+  id: string
+  name: string
+  icon: string
+  background: PageBackground
   itemKeys: string[]
   createdAt: string
   updatedAt: string
@@ -192,6 +223,9 @@ export interface AppSettings {
   version: number
   theme: ThemeMode
   density: Density
+  uiScale: number
+  iconScale: number
+  cardSize: CardSize
   sources: {
     overrides: Record<string, boolean>
     custom: CustomSource[]
@@ -223,6 +257,8 @@ export interface AppSettings {
     display: WidgetDisplay
     collapsedStyle: WidgetCollapsedStyle
     defaultView: WidgetDefaultView
+    iconSize: WidgetIconSize
+    theme: WidgetTheme
   }
   firstRun: boolean
 }
@@ -321,6 +357,7 @@ export interface TransferBundle {
   imported: unknown
   local?: unknown
   health: unknown
+  icons?: Record<string, string>
 }
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
@@ -335,6 +372,9 @@ export interface ViewState {
   groupByFolder: boolean
   pinnedOnly: boolean
   collectionId: string | null
+  pageId: string
+  localFolderId: string | null
+  groupMode: 'browser' | 'local'
 }
 
 export interface HotkeyState {
@@ -366,6 +406,9 @@ export interface WidgetIndexItem {
   lastOpenedAt: string | null
   addedAt: string | null
   faviconKey: string
+  iconFile: string | null
+  folderId: string | null
+  pageIds: string[]
   searchText: string
 }
 
@@ -376,6 +419,7 @@ export interface WidgetIndex {
   items: WidgetIndexItem[]
   collections: Array<{ id: string; name: string; itemKeys: string[] }>
   folders: Array<{ key: string; name: string; path: string[]; count: number; sourceId: string }>
+  localFolders: Array<{ id: string; name: string; parentId: string | null; path: string[] }>
   sources: Array<{ id: string; label: string; browser: string; enabled: boolean; count: number }>
 }
 

@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import type { BookmarkItem, FolderNode, ViewState } from '@shared/types'
+import type { BookmarkItem, FolderNode, LocalFolder, Page, ViewState } from '@shared/types'
 import {
   EMPTY_VIEW,
   baseFilter,
   computeSmartCounts,
+  filterByLocalFolder,
+  filterByPage,
   filterItems,
   groupItems,
+  localFolderDescendants,
+  localFolderPath,
+  orderByPage,
   sortItems,
   viewKey
 } from '@renderer/lib/filter'
@@ -44,6 +49,7 @@ function makeItem(
       openCount: overrides.openCount ?? 0,
       lastOpenedAt: null,
       cover: null,
+      icon: null,
       ai: null
     }
   }
@@ -135,5 +141,41 @@ describe('v2 hidden and collections', () => {
     expect(filtered.map((item) => item.key)).toEqual(['1', '3'])
     const empty = filterItems(items, { ...view, collectionId: 'missing' }, null, new Set(), {}, new Set())
     expect(empty).toHaveLength(0)
+  })
+})
+
+describe('v0.4 pages and local folders', () => {
+  const page: Page = {
+    id: 'page-1',
+    name: '工作台',
+    icon: '💻',
+    background: { type: 'solid', colors: ['#223344'] },
+    itemKeys: ['3', '1'],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  }
+  const folders: LocalFolder[] = [
+    { id: 'root', name: '工作', parentId: null, createdAt: '', updatedAt: '' },
+    { id: 'child', name: '项目', parentId: 'root', createdAt: '', updatedAt: '' }
+  ]
+  const assignments = { '1': 'root', '2': 'child', '3': 'child' }
+
+  it('filters pages and preserves page item order', () => {
+    expect(filterByPage(items, [page], page.id).map((item) => item.key)).toEqual(['1', '3'])
+    expect(orderByPage(items, [page], page.id).map((item) => item.key)).toEqual(['3', '1', '2'])
+    expect(filterByPage(items, [page], 'all')).toEqual(items)
+  })
+
+  it('filters local folders including descendants and builds paths', () => {
+    expect(localFolderDescendants(folders, 'root')).toEqual(['root', 'child'])
+    expect(localFolderPath(folders, 'child')).toEqual(['工作', '项目'])
+    expect(filterByLocalFolder(items, assignments, folders, 'root').map((item) => item.key)).toEqual(['1', '2', '3'])
+  })
+
+  it('groups by local folders and view keys include page/folder state', () => {
+    const groups = groupItems(items, true, 'local', folders, assignments)
+    expect(groups.find((group) => group.key === 'local:child')?.items.map((item) => item.key)).toEqual(['2', '3'])
+    expect(viewKey({ ...view, pageId: 'page-1', localFolderId: 'child' })).toContain('page:page-1')
+    expect(viewKey({ ...view, pageId: 'page-1', localFolderId: 'child' })).toContain('localfolder:child')
   })
 })

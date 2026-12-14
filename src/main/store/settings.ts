@@ -1,9 +1,13 @@
 import type { AppSettings, AiPreset, CustomSource, SettingsView } from '@shared/types'
+import type { WidgetTheme } from '@shared/types'
 import { DEFAULT_SETTINGS, BROWSER_DIRS } from '@shared/defaults'
 import { readJsonUnknown, writeJsonAtomic } from './atomic'
 
 const PRESETS: AiPreset[] = ['deepseek', 'openai', 'ollama', 'custom']
 const THEMES = ['system', 'dark', 'light'] as const
+const CARD_SIZES = ['large', 'medium', 'small'] as const
+const WIDGET_THEMES: WidgetTheme[] = ['system', 'dark', 'light', 'warm', 'cool', 'paper']
+const WIDGET_ICON_SIZES = ['small', 'medium', 'large'] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -64,6 +68,9 @@ export function normalizeSettings(raw: unknown): AppSettings {
     ? (source.theme as AppSettings['theme'])
     : defaults.theme
   const density = source.density === 'compact' ? 'compact' : 'comfortable'
+  const cardSize = CARD_SIZES.includes(source.cardSize as (typeof CARD_SIZES)[number])
+    ? (source.cardSize as AppSettings['cardSize'])
+    : defaults.cardSize
 
   const sources = isRecord(source.sources) ? source.sources : {}
   const preview = isRecord(source.preview) ? source.preview : {}
@@ -80,9 +87,12 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const preset = PRESETS.includes(ai.preset as AiPreset) ? (ai.preset as AiPreset) : defaults.ai.preset
 
   return {
-    version: 3,
+    version: 4,
     theme,
     density,
+    uiScale: asNumber(source.uiScale, defaults.uiScale, 0.85, 1.25),
+    iconScale: asNumber(source.iconScale, defaults.iconScale, 0.85, 1.25),
+    cardSize,
     sources: {
       overrides: normalizeOverrides(sources.overrides),
       custom: normalizeCustomSources(sources.custom)
@@ -126,7 +136,13 @@ export function normalizeSettings(raw: unknown): AppSettings {
           ? widget.defaultView
           : widget.mode === 'recent'
             ? 'recent'
-            : 'pinned'
+            : 'pinned',
+      iconSize: WIDGET_ICON_SIZES.includes(widget.iconSize as (typeof WIDGET_ICON_SIZES)[number])
+        ? (widget.iconSize as AppSettings['widget']['iconSize'])
+        : defaults.widget.iconSize,
+      theme: WIDGET_THEMES.includes(widget.theme as WidgetTheme)
+        ? (widget.theme as WidgetTheme)
+        : defaults.widget.theme
     },
     firstRun: asBool(source.firstRun, defaults.firstRun)
   }
@@ -163,7 +179,7 @@ export class SettingsStore {
   constructor(private file: string) {
     const raw = readJsonUnknown(file)
     this.data = normalizeSettings(raw)
-    if (isRecord(raw) && raw.version !== 3) this.save()
+    if (isRecord(raw) && raw.version !== 4) this.save()
   }
 
   get(): AppSettings {

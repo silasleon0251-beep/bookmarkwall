@@ -22,6 +22,11 @@ namespace BookmarkWall.Host
             _settings = settings;
         }
 
+        public HostPaths Paths
+        {
+            get { return _paths; }
+        }
+
         public WidgetIndex Index
         {
             get
@@ -131,6 +136,21 @@ namespace BookmarkWall.Host
             else if (string.Equals(filterKind, "collection", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(filterId))
             {
                 source = source.Where(i => i.CollectionIds != null && i.CollectionIds.Contains(filterId));
+            }
+            else if (string.Equals(filterKind, "localfolder", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(filterId))
+            {
+                var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { filterId };
+                var folders = index.LocalFolders ?? new List<WidgetLocalFolder>();
+                var changed = true;
+                while (changed)
+                {
+                    changed = false;
+                    foreach (var folder in folders)
+                    {
+                        if (!string.IsNullOrEmpty(folder.ParentId) && allowed.Contains(folder.ParentId) && allowed.Add(folder.Id)) changed = true;
+                    }
+                }
+                source = source.Where(i => !string.IsNullOrEmpty(i.FolderId) && allowed.Contains(i.FolderId));
             }
 
             if (!string.IsNullOrWhiteSpace(query))

@@ -15,6 +15,7 @@ import type {
   LocalBookmarkInput,
   LocalItemMeta,
   OpenResult,
+  Page,
   SavedView,
   ScreenshotEvent,
   SettingsView,
@@ -99,6 +100,26 @@ export interface BookmarkWallApi {
       patch: { title?: string; url?: string; folderPath?: string[]; tags?: string[]; note?: string }
     ): Promise<IpcResult<Snapshot>>
     delete(id: string): Promise<IpcResult<Snapshot>>
+    setIcon(key: string): Promise<IpcResult<Snapshot>>
+    clearIcon(key: string): Promise<IpcResult<Snapshot>>
+  }
+  pages: {
+    create(input: { name: string; icon?: string; background?: Page['background'] }): Promise<IpcResult<Snapshot>>
+    update(
+      id: string,
+      patch: { name?: string; icon?: string; background?: Page['background'] }
+    ): Promise<IpcResult<Snapshot>>
+    delete(id: string): Promise<IpcResult<Snapshot>>
+    reorder(ids: string[]): Promise<IpcResult<Snapshot>>
+    addItems(id: string, keys: string[]): Promise<IpcResult<Snapshot>>
+    removeItems(id: string, keys: string[]): Promise<IpcResult<Snapshot>>
+    reorderItems(id: string, keys: string[]): Promise<IpcResult<Snapshot>>
+  }
+  folders: {
+    create(name: string, parentId: string | null): Promise<IpcResult<Snapshot>>
+    update(id: string, patch: { name?: string; parentId?: string | null }): Promise<IpcResult<Snapshot>>
+    delete(id: string): Promise<IpcResult<Snapshot>>
+    assign(key: string, folderId: string | null): Promise<IpcResult<Snapshot>>
   }
   collections: {
     create(name: string): Promise<IpcResult<Snapshot>>
@@ -152,6 +173,10 @@ export interface BookmarkWallApi {
     openDataFolder(): Promise<IpcResult<{ opened: boolean }>>
     openLogFolder(): Promise<IpcResult<{ opened: boolean }>>
     quit(): Promise<IpcResult<{ quitting: boolean }>>
+    setUiScale(scale: number): Promise<IpcResult<{ scale: number }>>
+  }
+  clipboard: {
+    readText(): Promise<IpcResult<string>>
   }
   events: {
     onBookmarksChanged(callback: (snapshot: Snapshot) => void): () => void

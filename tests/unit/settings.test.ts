@@ -15,6 +15,12 @@ describe('settings normalization', () => {
     expect(settings.widget.display).toBe('expanded')
     expect(settings.widget.collapsedStyle).toBe('capsule')
     expect(settings.widget.defaultView).toBe('pinned')
+    expect(settings.uiScale).toBe(1)
+    expect(settings.iconScale).toBe(1)
+    expect(settings.cardSize).toBe('large')
+    expect(settings.widget.theme).toBe('system')
+    expect(settings.widget.iconSize).toBe('medium')
+    expect(settings.version).toBe(4)
     expect(settings.ai.preset).toBe('deepseek')
   })
 
@@ -47,6 +53,26 @@ describe('settings normalization', () => {
     expect(settings.sources.overrides).toEqual({ 'edge:Default': false })
     expect(settings.ai.preset).toBe('ollama')
     expect(settings.ai.taxonomy).toEqual(['A', 'B'])
+  })
+
+  it('normalizes new scale, card size and widget theme controls', () => {
+    const settings = normalizeSettings({
+      uiScale: 9,
+      iconScale: 0.5,
+      cardSize: 'tiny',
+      widget: { theme: 'purple', iconSize: 'huge' }
+    })
+    expect(settings.uiScale).toBe(1.25)
+    expect(settings.iconScale).toBe(0.85)
+    expect(settings.cardSize).toBe('large')
+    expect(settings.widget.theme).toBe('system')
+    expect(settings.widget.iconSize).toBe('medium')
+    const valid = normalizeSettings({ uiScale: 1.1, iconScale: 1.2, cardSize: 'small', widget: { theme: 'paper', iconSize: 'large' } })
+    expect(valid.uiScale).toBe(1.1)
+    expect(valid.iconScale).toBe(1.2)
+    expect(valid.cardSize).toBe('small')
+    expect(valid.widget.theme).toBe('paper')
+    expect(valid.widget.iconSize).toBe('large')
   })
 
   it('never exposes the encrypted key to the renderer', () => {

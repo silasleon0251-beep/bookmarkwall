@@ -16,9 +16,12 @@ export const DEFAULT_TAXONOMY = [
 ]
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  version: 3,
+  version: 4,
   theme: 'dark',
   density: 'comfortable',
+  uiScale: 1,
+  iconScale: 1,
+  cardSize: 'large',
   sources: {
     overrides: {},
     custom: []
@@ -56,7 +59,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     mode: 'pinned',
     display: 'expanded',
     collapsedStyle: 'capsule',
-    defaultView: 'pinned'
+    defaultView: 'pinned',
+    iconSize: 'medium',
+    theme: 'system'
   },
   firstRun: true
 }

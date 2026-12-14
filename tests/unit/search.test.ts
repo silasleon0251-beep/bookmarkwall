@@ -36,6 +36,7 @@ function item(
       openCount: options.openCount ?? 0,
       lastOpenedAt: null,
       cover: null,
+      icon: null,
       ai: null
     }
   }

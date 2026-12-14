@@ -74,6 +74,7 @@ namespace BookmarkWall.Host
         {
             TopMost = _settings.Widget.AlwaysOnTop;
             Opacity = Math.Max(0.6, Math.Min(1, _settings.Widget.Opacity));
+            BackColor = WidgetPalette.Resolve(_settings.Widget.Theme).Background;
             if (_state.State.CollapsedStyle != _settings.Widget.CollapsedStyle) _state.SetStyle(_settings.Widget.CollapsedStyle);
             var rect = _state.State.Collapsed;
             MinimumSize = new Size(rect.Width, rect.Height);
@@ -101,28 +102,30 @@ namespace BookmarkWall.Host
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var brush = new SolidBrush(Color.FromArgb(13, 20, 34)))
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            var palette = WidgetPalette.Resolve(_settings.Widget.Theme);
+            using (var brush = new SolidBrush(palette.Background))
             using (var path = BookmarkList.RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), 14))
             {
                 g.FillPath(brush, path);
-                using (var pen = new Pen(Color.FromArgb(56, 72, 98), 1)) g.DrawPath(pen, path);
+                using (var pen = new Pen(palette.Border, 1)) g.DrawPath(pen, path);
             }
-            if (_state.State.CollapsedStyle == "icon") DrawIcon(g);
-            else DrawCapsule(g);
+            if (_state.State.CollapsedStyle == "icon") DrawIcon(g, palette);
+            else DrawCapsule(g, palette);
         }
 
-        private void DrawCapsule(Graphics g)
+        private void DrawCapsule(Graphics g, WidgetPalette palette)
         {
             var items = _index.Query("pinned", "all", null, "", false).Take(4).ToList();
             if (items.Count == 0) items = _index.Query("recent", "all", null, "", false).Take(4).ToList();
-            using (var brush = new LinearGradientBrush(new Rectangle(14, 14, 16, 16), Color.FromArgb(106, 168, 255), Color.FromArgb(181, 123, 255), 45f))
+            using (var brush = new LinearGradientBrush(new Rectangle(14, 14, 16, 16), palette.Accent, palette.Accent2, 45f))
             {
                 g.FillEllipse(brush, new Rectangle(14, 14, 16, 16));
             }
             var x = 38;
             foreach (var item in items.Take(3))
             {
-                using (var brush = new SolidBrush(Color.FromArgb(238, 243, 251)))
+                using (var brush = new SolidBrush(palette.Tile))
                 using (var path = BookmarkList.RoundRect(new Rectangle(x, 10, 24, 24), 6))
                 {
                     g.FillPath(brush, path);
@@ -132,16 +135,18 @@ namespace BookmarkWall.Host
                 x += 26;
             }
             var count = _index.Index.Items.Count(i => !i.Hidden);
-            TextRenderer.DrawText(g, count + " 条", _smallFont, new Rectangle(x + 2, 8, Width - x - 36, 28),
-                Color.FromArgb(139, 152, 174), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(g, "‹", _arrowFont, new Rectangle(Width - 32, 6, 22, 30),
-                Color.FromArgb(139, 152, 174), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (var brush = new SolidBrush(palette.Muted))
+            using (var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                g.DrawString(count + " 条", _smallFont, brush, new RectangleF(x + 2, 8, Width - x - 36, 28), format);
+                g.DrawString("‹", _arrowFont, brush, new RectangleF(Width - 32, 6, 22, 30), format);
+            }
         }
 
-        private void DrawIcon(Graphics g)
+        private void DrawIcon(Graphics g, WidgetPalette palette)
         {
             var item = _index.Query("pinned", "all", null, "", false).FirstOrDefault();
-            using (var brush = new SolidBrush(Color.FromArgb(238, 243, 251)))
+            using (var brush = new SolidBrush(palette.Tile))
             using (var path = BookmarkList.RoundRect(new Rectangle(8, 8, 40, 40), 10))
             {
                 g.FillPath(brush, path);
@@ -150,17 +155,21 @@ namespace BookmarkWall.Host
             {
                 var icon = _favicons.Get(item.FaviconKey);
                 if (icon != null) g.DrawImage(icon, 12, 12, 32, 32);
-                else TextRenderer.DrawText(g, "书", _arrowFont, new Rectangle(8, 8, 40, 40),
-                    Color.FromArgb(45, 84, 160), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                else
+                {
+                    using (var brush = new SolidBrush(palette.Accent))
+                    using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        g.DrawString("书", _arrowFont, brush, new RectangleF(8, 8, 40, 40), format);
+                }
             }
             var count = _index.Index.Items.Count(i => !i.Hidden);
-            using (var brush = new SolidBrush(Color.FromArgb(106, 168, 255)))
+            using (var brush = new SolidBrush(palette.Accent))
             {
                 g.FillEllipse(brush, new Rectangle(Width - 25, Height - 24, 19, 19));
             }
-            TextRenderer.DrawText(g, count > 99 ? "99+" : count.ToString(), _smallFont,
-                new Rectangle(Width - 27, Height - 24, 22, 19), Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (var brush = new SolidBrush(Color.White))
+            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(count > 99 ? "99+" : count.ToString(), _smallFont, brush, new RectangleF(Width - 27, Height - 24, 22, 19), format);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)

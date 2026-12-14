@@ -22,6 +22,8 @@ interface BookmarkCardProps {
   onSelectToggle: (item: BookmarkItem, event: ReactMouseEvent) => void
   onUpdate: (key: string, patch: Partial<BookmarkItem['local']>) => void
   onScreenshot: (item: BookmarkItem, force?: boolean) => void
+  onContextMenu: (item: BookmarkItem, event: ReactMouseEvent) => void
+  onTagContext: (tag: string, item: BookmarkItem, event: ReactMouseEvent) => void
 }
 
 type CardStyle = CSSProperties & { '--hue': string }
@@ -42,7 +44,9 @@ export default function BookmarkCard({
   onSelect,
   onSelectToggle,
   onUpdate,
-  onScreenshot
+  onScreenshot,
+  onContextMenu,
+  onTagContext
 }: BookmarkCardProps): JSX.Element {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.key,
@@ -85,6 +89,9 @@ export default function BookmarkCard({
 
   const coverSrc = shot ?? (item.local.cover ? `media://cover/${encodeURIComponent(item.local.cover)}` : null)
   const showCover = Boolean(coverSrc) && !coverFailed
+  const customIcon = item.local.icon && item.entries.some((entry) => entry.sourceId === 'local')
+    ? `media://icon/${encodeURIComponent(item.local.icon)}`
+    : null
   const healthTone =
     health?.status === 'dead' ? 'dead' : health?.status === 'unreachable' ? 'warn' : health?.status === 'blocked' ? 'blocked' : ''
 
@@ -93,7 +100,6 @@ export default function BookmarkCard({
       ref={setNodeRef}
       style={style}
       data-card-key={item.key}
-      tabIndex={0}
       className={`bookmark-card ${density} ${isDragging ? 'dragging' : ''} ${selected ? 'selected' : ''} ${item.local.hidden ? 'hidden-card' : ''}`}
       aria-selected={selected}
       onClick={(event) => {
@@ -106,8 +112,12 @@ export default function BookmarkCard({
       }}
       onContextMenu={(event) => {
         event.preventDefault()
-        onSelect(item)
+        event.stopPropagation()
+        onContextMenu(item, event)
       }}
+      {...attributes}
+      {...(dragEnabled ? listeners : {})}
+      aria-disabled={undefined}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
       aria-label={`${item.title}，${item.domain}`}
@@ -126,15 +136,25 @@ export default function BookmarkCard({
           <div className="cover-fallback">
             <div className="favicon-badge">
               <span className="letter-avatar">{initialOf(item.domain)}</span>
-              {!faviconFailed && (
+              {customIcon ? (
                 <img
-                  className="favicon-corner"
-                  src={`media://favicon/${encodeURIComponent(item.domain)}`}
+                  className="favicon-corner custom-icon"
+                  src={customIcon}
                   alt=""
                   loading="lazy"
                   draggable={false}
-                  onError={() => setFaviconFailed(true)}
                 />
+              ) : (
+                !faviconFailed && (
+                  <img
+                    className="favicon-corner"
+                    src={`media://favicon/${encodeURIComponent(item.domain)}`}
+                    alt=""
+                    loading="lazy"
+                    draggable={false}
+                    onError={() => setFaviconFailed(true)}
+                  />
+                )
               )}
             </div>
             <span className="cover-domain">{shortDomain(item.domain) || '本地文件'}</span>
@@ -158,16 +178,9 @@ export default function BookmarkCard({
 
         <div className="card-top-actions">
           {dragEnabled && (
-            <button
-              type="button"
-              className="card-action drag-handle"
-              title="拖拽排序"
-              onClick={(event) => event.stopPropagation()}
-              {...attributes}
-              {...listeners}
-            >
+            <span className="card-action drag-handle" title="拖动卡片" aria-hidden="true">
               <GripVertical size={14} />
-            </button>
+            </span>
           )}
           <button
             type="button"
@@ -278,7 +291,15 @@ export default function BookmarkCard({
 
           <div className="card-tags">
             {item.local.tags.slice(0, 2).map((tag) => (
-              <span key={tag} className="mini-tag">
+              <span
+                key={tag}
+                className="mini-tag"
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onTagContext(tag, item, event)
+                }}
+              >
                 {tag}
               </span>
             ))}

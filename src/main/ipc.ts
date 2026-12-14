@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import type {
   AiSuggestion,
   AppInfo,
@@ -13,6 +13,7 @@ import type {
   LocalBookmark,
   LocalBookmarkInput,
   LocalItemMeta,
+  Page,
   SavedView,
   Snapshot,
   ViewState
@@ -141,6 +142,27 @@ function sanitizeMetaPatch(patch: unknown): Partial<LocalItemMeta> {
   return result
 }
 
+function sanitizePagePatch(raw: unknown): { name?: string; icon?: string; background?: Page['background'] } {
+  if (!isRecord(raw)) throw new Error('页面参数无效')
+  const result: { name?: string; icon?: string; background?: Page['background'] } = {}
+  if ('name' in raw) {
+    if (typeof raw.name !== 'string') throw new Error('页面名称无效')
+    result.name = raw.name
+  }
+  if ('icon' in raw) {
+    if (typeof raw.icon !== 'string') throw new Error('页面图标无效')
+    result.icon = raw.icon
+  }
+  if ('background' in raw) {
+    if (!isRecord(raw.background)) throw new Error('页面背景无效')
+    const colors = Array.isArray(raw.background.colors)
+      ? (raw.background.colors as unknown[]).filter((color): color is string => typeof color === 'string')
+      : []
+    result.background = { type: raw.background.type === 'gradient' ? 'gradient' : 'solid', colors }
+  }
+  return result
+}
+
 function sanitizeLocalInput(raw: unknown): LocalBookmarkInput {
   if (!isRecord(raw)) throw new Error('书签参数无效')
   const url = asString(raw.url, '链接')
@@ -201,6 +223,10 @@ export function registerIpc(ctx: IpcContext): void {
     ctx.favicons.setTtlDays(settings.preview.ttlDays)
     const hotkeys = ctx.applyHotkeys()
     ctx.syncWidgetFromSettings()
+    const main = ctx.getWindow()
+    if (main && !main.isDestroyed()) {
+      main.webContents.setZoomFactor(Math.min(1.25, Math.max(0.85, settings.uiScale)))
+    }
     const snapshot = ctx.refresh()
     ctx.broadcast('bookmarks:changed', snapshot)
     ctx.broadcastSettings()
@@ -390,8 +416,9 @@ export function registerIpc(ctx: IpcContext): void {
     const newKey = itemKey(canonicalizeUrl(result.bookmark.url).canonicalUrl)
     if (previous) {
       const oldKey = itemKey(canonicalizeUrl(previous.url).canonicalUrl)
-      if (oldKey !== newKey && !ctx.library.data.items[newKey]) {
-        ctx.library.copyMeta(oldKey, newKey)
+      if (oldKey !== newKey) {
+        if (!ctx.library.data.items[newKey]) ctx.library.copyMeta(oldKey, newKey)
+        ctx.library.remapKey(oldKey, newKey)
       }
     }
     const metaPatch: Partial<LocalItemMeta> = {}
@@ -418,6 +445,168 @@ export function registerIpc(ctx: IpcContext): void {
     const removed = ctx.local.remove(bookmarkId)
     if (!removed) throw new Error('本地书签不存在')
     pushUndo(ctx, '删除本地书签', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'local:set-icon', async (event, key) => {
+    const itemKeyValue = asString(key, '书签')
+    const item = ctx.snapshot().items.find((candidate) => candidate.key === itemKeyValue)
+    if (!item || !item.sourceIds.includes('local')) throw new Error('仅本地书签可以设置自定义图标')
+    const window = ctx.getWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: '选择本地书签图标',
+      properties: ['openFile'],
+      filters: [{ name: '图片', extensions: ['png', 'ico', 'webp'] }]
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return ctx.snapshot()
+    const selected = result.filePaths[0]
+    const stat = fs.statSync(selected)
+    if (stat.size > 2 * 1024 * 1024) throw new Error('图标文件不能超过 2 MB')
+    const ext = path.extname(selected).toLowerCase()
+    if (!['.png', '.ico', '.webp'].includes(ext)) throw new Error('仅支持 PNG、ICO、WebP 图标')
+    const before = captureStores(ctx)
+    const fileName = `${crypto.randomUUID()}${ext}`
+    fs.copyFileSync(selected, path.join(ctx.paths.iconDir, fileName))
+    const previous = ctx.library.data.items[itemKeyValue]?.icon
+    ctx.library.update(itemKeyValue, { icon: fileName })
+    if (previous && previous !== fileName) {
+      try {
+        fs.rmSync(path.join(ctx.paths.iconDir, previous), { force: true })
+      } catch {
+        /* orphan cleanup is best effort */
+      }
+    }
+    pushUndo(ctx, '更换本地书签图标', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'local:clear-icon', (event, key) => {
+    const itemKeyValue = asString(key, '书签')
+    const item = ctx.snapshot().items.find((candidate) => candidate.key === itemKeyValue)
+    if (!item || !item.sourceIds.includes('local')) throw new Error('仅本地书签可以修改图标')
+    const before = captureStores(ctx)
+    const previous = ctx.library.data.items[itemKeyValue]?.icon
+    ctx.library.update(itemKeyValue, { icon: null })
+    if (previous) {
+      try {
+        fs.rmSync(path.join(ctx.paths.iconDir, previous), { force: true })
+      } catch {
+        /* ignore */
+      }
+    }
+    pushUndo(ctx, '清除本地书签图标', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'pages:create', (event, rawInput) => {
+    if (!isRecord(rawInput)) throw new Error('页面参数无效')
+    const input = sanitizePagePatch(rawInput)
+    if (!input.name) throw new Error('页面名称不能为空')
+    const before = captureStores(ctx)
+    ctx.library.createPage({ name: input.name, icon: input.icon, background: input.background })
+    pushUndo(ctx, '新建页面', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'pages:update', (event, id, rawPatch) => {
+    const pageId = asString(id, '页面 ID')
+    const before = captureStores(ctx)
+    ctx.library.updatePage(pageId, sanitizePagePatch(rawPatch))
+    pushUndo(ctx, '更新页面', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'pages:delete', (event, id) => {
+    const pageId = asString(id, '页面 ID')
+    const before = captureStores(ctx)
+    ctx.library.deletePage(pageId)
+    pushUndo(ctx, '删除页面', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'pages:reorder', (event, ids) => {
+    const before = captureStores(ctx)
+    ctx.library.reorderPages(asStringArray(ids, '页面列表'))
+    pushUndo(ctx, '调整页面顺序', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'pages:add-items', (event, id, keys) => {
+    const pageId = asString(id, '页面 ID')
+    const itemKeys = asStringArray(keys, '书签列表')
+    const before = captureStores(ctx)
+    ctx.library.addToPages(pageId, itemKeys)
+    pushUndo(ctx, '加入页面', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'pages:reorder-items', (event, id, keys) => {
+    const pageId = asString(id, '页面 ID')
+    const itemKeys = asStringArray(keys, '书签列表')
+    const before = captureStores(ctx)
+    ctx.library.setPageItems(pageId, itemKeys)
+    pushUndo(ctx, '调整页面内顺序', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'pages:remove-items', (event, id, keys) => {
+    const pageId = asString(id, '页面 ID')
+    const itemKeys = asStringArray(keys, '书签列表')
+    const before = captureStores(ctx)
+    ctx.library.removeFromPages(pageId, itemKeys)
+    pushUndo(ctx, '移出页面', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'folders:create', (event, name, parentId) => {
+    const parent = parentId === null || parentId === undefined ? null : asString(parentId, '父文件夹')
+    const before = captureStores(ctx)
+    ctx.library.createLocalFolder(asString(name, '文件夹名称'), parent)
+    pushUndo(ctx, '新建文件夹', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'folders:update', (event, id, rawPatch) => {
+    if (!isRecord(rawPatch)) throw new Error('文件夹参数无效')
+    const folderId = asString(id, '文件夹 ID')
+    const patch: { name?: string; parentId?: string | null } = {}
+    if (typeof rawPatch.name === 'string') patch.name = rawPatch.name
+    if (rawPatch.parentId === null || typeof rawPatch.parentId === 'string') {
+      patch.parentId = rawPatch.parentId as string | null
+    }
+    const before = captureStores(ctx)
+    ctx.library.updateLocalFolder(folderId, patch)
+    pushUndo(ctx, '更新文件夹', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'folders:delete', (event, id) => {
+    const before = captureStores(ctx)
+    ctx.library.deleteLocalFolder(asString(id, '文件夹 ID'))
+    pushUndo(ctx, '删除文件夹', before)
+    void event
+    return broadcastSnapshot(ctx)
+  })
+
+  register(ctx, 'folders:assign', (event, key, folderId) => {
+    const itemKeyValue = asString(key, '书签')
+    const target = folderId === null || folderId === undefined ? null : asString(folderId, '文件夹')
+    const before = captureStores(ctx)
+    ctx.library.assignFolder(itemKeyValue, target)
+    pushUndo(ctx, '移动书签到文件夹', before)
     void event
     return broadcastSnapshot(ctx)
   })
@@ -755,4 +944,17 @@ export function registerIpc(ctx: IpcContext): void {
     ctx.quit()
     return { quitting: true }
   })
+
+  register(ctx, 'app:set-ui-scale', (event, rawScale) => {
+    if (typeof rawScale !== 'number' || !Number.isFinite(rawScale)) throw new Error('界面缩放无效')
+    const scale = Math.min(1.25, Math.max(0.85, rawScale))
+    ctx.settings.set({ uiScale: scale })
+    const main = ctx.getWindow()
+    if (main && !main.isDestroyed()) main.webContents.setZoomFactor(scale)
+    ctx.broadcastSettings()
+    void event
+    return { scale }
+  })
+
+  register(ctx, 'clipboard:read-text', () => clipboard.readText())
 }

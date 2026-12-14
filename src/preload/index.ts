@@ -46,7 +46,24 @@ const api: BookmarkWallApi = {
   local: {
     create: (input) => invoke('local:create', input),
     update: (id, patch) => invoke('local:update', id, patch),
-    delete: (id) => invoke('local:delete', id)
+    delete: (id) => invoke('local:delete', id),
+    setIcon: (key) => invoke('local:set-icon', key),
+    clearIcon: (key) => invoke('local:clear-icon', key)
+  },
+  pages: {
+    create: (input) => invoke('pages:create', input),
+    update: (id, patch) => invoke('pages:update', id, patch),
+    delete: (id) => invoke('pages:delete', id),
+    reorder: (ids) => invoke('pages:reorder', ids),
+    addItems: (id, keys) => invoke('pages:add-items', id, keys),
+    removeItems: (id, keys) => invoke('pages:remove-items', id, keys),
+    reorderItems: (id, keys) => invoke('pages:reorder-items', id, keys)
+  },
+  folders: {
+    create: (name, parentId) => invoke('folders:create', name, parentId),
+    update: (id, patch) => invoke('folders:update', id, patch),
+    delete: (id) => invoke('folders:delete', id),
+    assign: (key, folderId) => invoke('folders:assign', key, folderId)
   },
   collections: {
     create: (name) => invoke('collections:create', name),
@@ -98,7 +115,11 @@ const api: BookmarkWallApi = {
     info: () => invoke('app:info'),
     openDataFolder: () => invoke('app:open-data-folder'),
     openLogFolder: () => invoke('app:open-log-folder'),
-    quit: () => invoke('app:quit')
+    quit: () => invoke('app:quit'),
+    setUiScale: (scale) => invoke('app:set-ui-scale', scale)
+  },
+  clipboard: {
+    readText: () => invoke('clipboard:read-text')
   },
   events: {
     onBookmarksChanged: (callback) => subscribe('bookmarks:changed', callback),

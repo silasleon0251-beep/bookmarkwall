@@ -27,7 +27,7 @@ describe('library v2', () => {
       orders: { 'smart:all': ['key'] },
       tagVocabulary: ['a']
     })
-    expect(migrated.version).toBe(2)
+    expect(migrated.version).toBe(3)
     expect(migrated.items.key.hidden).toBe(false)
     expect(migrated.collections).toEqual([])
     expect(migrated.savedViews).toEqual([])
@@ -52,7 +52,10 @@ describe('library v2', () => {
       sort: 'recent-added' as const,
       groupByFolder: false,
       pinnedOnly: false,
-      collectionId: collection.id
+      collectionId: collection.id,
+      pageId: 'all',
+      localFolderId: null,
+      groupMode: 'browser' as const
     }
     const saved = instance.createSavedView('Python', view)
     expect(instance.data.savedViews[0].name).toBe('Python')

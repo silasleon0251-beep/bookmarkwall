@@ -181,10 +181,11 @@ namespace BookmarkWall.Host
             var merged = Merge(entries, library, sources);
             return new WidgetIndex
             {
-                SchemaVersion = 1,
+                SchemaVersion = 2,
                 GeneratedAt = DateTime.UtcNow.ToString("o"),
-                AppVersion = "0.3.0-host",
+                AppVersion = "0.4.0-host",
                 Items = merged,
+                LocalFolders = BuildLocalFolders(library),
                 Collections = (library.Collections ?? new List<CollectionFile>())
                     .Where(c => c != null && !string.IsNullOrWhiteSpace(c.Id))
                     .Select(c => new WidgetCollection
@@ -491,7 +492,15 @@ namespace BookmarkWall.Host
                     item.Hidden = meta.Hidden;
                     item.OpenCount = meta.OpenCount;
                     item.LastOpenedAt = meta.LastOpenedAt;
+                    item.IconFile = meta.Icon;
                 }
+                if (library.FolderAssignments != null && library.FolderAssignments.ContainsKey(pair.Key))
+                {
+                    item.FolderId = library.FolderAssignments[pair.Key];
+                }
+                item.PageIds = (library.Pages ?? new List<PageFile>())
+                    .Where(p => p != null && p.ItemKeys != null && p.ItemKeys.Contains(pair.Key))
+                    .Select(p => p.Id).ToList();
                 if (string.IsNullOrWhiteSpace(item.Title)) item.Title = string.IsNullOrWhiteSpace(item.Domain) ? item.Url : item.Domain;
                 item.CollectionIds = (library.Collections ?? new List<CollectionFile>())
                     .Where(c => c != null && c.ItemKeys != null && c.ItemKeys.Contains(pair.Key))
@@ -523,6 +532,28 @@ namespace BookmarkWall.Host
         private static int CompareTime(string left, string right)
         {
             return ParseTime(left).CompareTo(ParseTime(right));
+        }
+
+        private static List<WidgetLocalFolder> BuildLocalFolders(LibraryFile library)
+        {
+            var result = new List<WidgetLocalFolder>();
+            var folders = library.LocalFolders ?? new List<LocalFolderFile>();
+            foreach (var folder in folders)
+            {
+                if (folder == null || string.IsNullOrWhiteSpace(folder.Id)) continue;
+                var path = new List<string>();
+                var cursor = folder;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                while (cursor != null && !string.IsNullOrWhiteSpace(cursor.Id) && seen.Add(cursor.Id))
+                {
+                    path.Insert(0, cursor.Name ?? "");
+                    cursor = string.IsNullOrWhiteSpace(cursor.ParentId)
+                        ? null
+                        : folders.FirstOrDefault(f => f != null && f.Id == cursor.ParentId);
+                }
+                result.Add(new WidgetLocalFolder { Id = folder.Id, Name = folder.Name ?? "", ParentId = folder.ParentId, Path = path });
+            }
+            return result;
         }
 
         private static string BuildSearchText(WidgetIndexItem item)

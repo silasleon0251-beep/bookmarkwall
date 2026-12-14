@@ -16,10 +16,13 @@ interface LocalBookmarkModalProps {
   open: boolean
   mode: 'create' | 'edit'
   item?: BookmarkItem | null
+  initialUrl?: string
   allTags: string[]
   onClose: () => void
   onSubmit: (draft: LocalBookmarkDraft) => Promise<void>
   onDelete: (localId: string) => Promise<void>
+  onSetIcon?: (key: string) => Promise<void>
+  onClearIcon?: (key: string) => Promise<void>
 }
 
 function localIdOf(item: BookmarkItem | null | undefined): string | undefined {
@@ -31,10 +34,13 @@ export default function LocalBookmarkModal({
   open,
   mode,
   item,
+  initialUrl = '',
   allTags,
   onClose,
   onSubmit,
-  onDelete
+  onDelete,
+  onSetIcon,
+  onClearIcon
 }: LocalBookmarkModalProps): JSX.Element | null {
   const localId = localIdOf(item)
   const [title, setTitle] = useState('')
@@ -56,14 +62,14 @@ export default function LocalBookmarkModal({
       setNote(item.local.note)
     } else {
       setTitle('')
-      setUrl('')
+      setUrl(initialUrl)
       setFolder('本地书签')
       setTags([])
       setNote('')
     }
     setError(null)
     setBusy(false)
-  }, [open, mode, item])
+  }, [open, mode, item, initialUrl])
 
   if (!open) return null
 
@@ -144,6 +150,34 @@ export default function LocalBookmarkModal({
               placeholder="可选备注…"
             />
           </label>
+          {mode === 'edit' && item && (
+            <label>
+              <span>自定义图标</span>
+              <div className="local-icon-row">
+                {item.local.icon ? (
+                  <img className="local-icon-preview" src={`media://icon/${encodeURIComponent(item.local.icon)}`} alt="" />
+                ) : (
+                  <span className="local-icon-empty">默认 favicon</span>
+                )}
+                <button
+                  type="button"
+                  className="ghost-button tiny"
+                  disabled={busy || !onSetIcon}
+                  onClick={() => void onSetIcon?.(item.key)}
+                >
+                  更换图标
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button tiny"
+                  disabled={busy || !item.local.icon || !onClearIcon}
+                  onClick={() => void onClearIcon?.(item.key)}
+                >
+                  清除
+                </button>
+              </div>
+            </label>
+          )}
           {error && <div className="form-error">{error}</div>}
         </div>
 

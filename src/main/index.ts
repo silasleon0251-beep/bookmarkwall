@@ -475,7 +475,7 @@ async function initialize(): Promise<void> {
     6,
     () => settings.get().system.offline
   )
-  registerMediaProtocol({ favicons, shotDir: paths.shotDir, coverDir: paths.coverDir })
+  registerMediaProtocol({ favicons, shotDir: paths.shotDir, coverDir: paths.coverDir, iconDir: paths.iconDir })
   screenshots = new ScreenshotService(
     paths.shotDir,
     settings.get().preview.ttlDays,
@@ -503,7 +503,11 @@ async function initialize(): Promise<void> {
       orders: {},
       collections: [],
       savedViews: [],
-      hiddenCount: 0
+      hiddenCount: 0,
+      localFolders: [],
+      folderAssignments: {},
+      pages: [],
+      pageOrder: []
     }
   }
 
@@ -558,6 +562,11 @@ async function initialize(): Promise<void> {
     stateFile: paths.stateFile,
     startHidden,
     settings: settings.get()
+  })
+  mainWindow.webContents.once('did-finish-load', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.setZoomFactor(Math.min(1.25, Math.max(0.85, settings.get().uiScale)))
+    }
   })
 
   mainWindow.on('close', (event) => {

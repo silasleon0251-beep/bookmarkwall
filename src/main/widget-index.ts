@@ -49,6 +49,8 @@ export function buildWidgetIndex(snapshot: Snapshot, appVersion: string): Widget
     const tags = item.local.tags
     const py = pinyinTexts(item.title)
     const collections = collectionIds(item, snapshot)
+    const folderId = snapshot.folderAssignments[item.key] ?? null
+    const pageIds = snapshot.pages.filter((page) => page.itemKeys.includes(item.key)).map((page) => page.id)
     const searchText = [
       item.title,
       item.domain,
@@ -79,6 +81,9 @@ export function buildWidgetIndex(snapshot: Snapshot, appVersion: string): Widget
       lastOpenedAt: item.local.lastOpenedAt,
       addedAt: item.addedAt,
       faviconKey: sha1(item.domain),
+      iconFile: item.local.icon,
+      folderId,
+      pageIds,
       searchText
     }
   })
@@ -98,8 +103,22 @@ export function buildWidgetIndex(snapshot: Snapshot, appVersion: string): Widget
   }
   walk(snapshot.folders)
 
+  const localFolders = snapshot.localFolders.map((folder) => {
+    const path: string[] = []
+    const seen = new Set<string>()
+    let cursor: string | null = folder.id
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor)
+      const current = snapshot.localFolders.find((candidate) => candidate.id === cursor)
+      if (!current) break
+      path.unshift(current.name)
+      cursor = current.parentId
+    }
+    return { id: folder.id, name: folder.name, parentId: folder.parentId, path }
+  })
+
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: snapshot.generatedAt,
     appVersion,
     items,
@@ -109,6 +128,7 @@ export function buildWidgetIndex(snapshot: Snapshot, appVersion: string): Widget
       itemKeys: collection.itemKeys
     })),
     folders,
+    localFolders,
     sources: snapshot.sources.map((source) => ({
       id: source.id,
       label: source.label,

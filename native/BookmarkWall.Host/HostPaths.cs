@@ -17,6 +17,7 @@ namespace BookmarkWall.Host
         public string WidgetStateFile => Path.Combine(UserData, "widget-state.json");
         public string WidgetCommandsFile => Path.Combine(UserData, "widget-commands.json");
         public string FaviconDir => Path.Combine(UserData, "cache", "favicons");
+        public string IconDir => Path.Combine(UserData, "icons");
         public string LogDir => Path.Combine(UserData, "logs");
 
         public HostPaths()

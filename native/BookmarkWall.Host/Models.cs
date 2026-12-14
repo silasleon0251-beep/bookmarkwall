@@ -13,6 +13,8 @@ namespace BookmarkWall.Host
         [JsonProperty("display")] public string Display { get; set; } = "expanded";
         [JsonProperty("collapsedStyle")] public string CollapsedStyle { get; set; } = "capsule";
         [JsonProperty("defaultView")] public string DefaultView { get; set; } = "pinned";
+        [JsonProperty("iconSize")] public string IconSize { get; set; } = "medium";
+        [JsonProperty("theme")] public string Theme { get; set; } = "system";
     }
 
     internal sealed class SystemSettings
@@ -56,6 +58,8 @@ namespace BookmarkWall.Host
             if (raw.Widget.DefaultView != "recent" && raw.Widget.DefaultView != "all") raw.Widget.DefaultView = "pinned";
             if (raw.Widget.Display != "collapsed") raw.Widget.Display = "expanded";
             if (raw.Widget.CollapsedStyle != "icon") raw.Widget.CollapsedStyle = "capsule";
+            if (raw.Widget.IconSize != "small" && raw.Widget.IconSize != "large") raw.Widget.IconSize = "medium";
+            if (raw.Widget.Theme != "dark" && raw.Widget.Theme != "light" && raw.Widget.Theme != "warm" && raw.Widget.Theme != "cool" && raw.Widget.Theme != "paper") raw.Widget.Theme = "system";
             raw.Widget.Opacity = Math.Max(0.6, Math.Min(1, raw.Widget.Opacity));
             return raw;
         }
@@ -69,6 +73,7 @@ namespace BookmarkWall.Host
         [JsonProperty("hidden")] public bool Hidden { get; set; }
         [JsonProperty("openCount")] public int OpenCount { get; set; }
         [JsonProperty("lastOpenedAt")] public string LastOpenedAt { get; set; }
+        [JsonProperty("icon")] public string Icon { get; set; }
     }
 
     internal sealed class LibraryFile
@@ -76,6 +81,22 @@ namespace BookmarkWall.Host
         [JsonProperty("version")] public int Version { get; set; }
         [JsonProperty("items")] public Dictionary<string, LocalMeta> Items { get; set; } = new Dictionary<string, LocalMeta>();
         [JsonProperty("collections")] public List<CollectionFile> Collections { get; set; } = new List<CollectionFile>();
+        [JsonProperty("localFolders")] public List<LocalFolderFile> LocalFolders { get; set; } = new List<LocalFolderFile>();
+        [JsonProperty("folderAssignments")] public Dictionary<string, string> FolderAssignments { get; set; } = new Dictionary<string, string>();
+        [JsonProperty("pages")] public List<PageFile> Pages { get; set; } = new List<PageFile>();
+    }
+
+    internal sealed class LocalFolderFile
+    {
+        [JsonProperty("id")] public string Id { get; set; }
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("parentId")] public string ParentId { get; set; }
+    }
+
+    internal sealed class PageFile
+    {
+        [JsonProperty("id")] public string Id { get; set; }
+        [JsonProperty("itemKeys")] public List<string> ItemKeys { get; set; } = new List<string>();
     }
 
     internal sealed class CollectionFile
@@ -120,6 +141,7 @@ namespace BookmarkWall.Host
         [JsonProperty("items")] public List<WidgetIndexItem> Items { get; set; } = new List<WidgetIndexItem>();
         [JsonProperty("collections")] public List<WidgetCollection> Collections { get; set; } = new List<WidgetCollection>();
         [JsonProperty("folders")] public List<WidgetFolder> Folders { get; set; } = new List<WidgetFolder>();
+        [JsonProperty("localFolders")] public List<WidgetLocalFolder> LocalFolders { get; set; } = new List<WidgetLocalFolder>();
         [JsonProperty("sources")] public List<WidgetSource> Sources { get; set; } = new List<WidgetSource>();
     }
 
@@ -133,6 +155,9 @@ namespace BookmarkWall.Host
         [JsonProperty("sourceIds")] public List<string> SourceIds { get; set; } = new List<string>();
         [JsonProperty("sourceLabels")] public List<string> SourceLabels { get; set; } = new List<string>();
         [JsonProperty("folderPath")] public List<string> FolderPath { get; set; } = new List<string>();
+        [JsonProperty("iconFile")] public string IconFile { get; set; }
+        [JsonProperty("folderId")] public string FolderId { get; set; }
+        [JsonProperty("pageIds")] public List<string> PageIds { get; set; } = new List<string>();
         [JsonProperty("tags")] public List<string> Tags { get; set; } = new List<string>();
         [JsonProperty("collectionIds")] public List<string> CollectionIds { get; set; } = new List<string>();
         [JsonProperty("pinned")] public bool Pinned { get; set; }
@@ -158,6 +183,14 @@ namespace BookmarkWall.Host
         [JsonProperty("path")] public List<string> Path { get; set; } = new List<string>();
         [JsonProperty("count")] public int Count { get; set; }
         [JsonProperty("sourceId")] public string SourceId { get; set; }
+    }
+
+    internal sealed class WidgetLocalFolder
+    {
+        [JsonProperty("id")] public string Id { get; set; }
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("parentId")] public string ParentId { get; set; }
+        [JsonProperty("path")] public List<string> Path { get; set; } = new List<string>();
     }
 
     internal sealed class WidgetSource
