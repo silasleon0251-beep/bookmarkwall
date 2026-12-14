@@ -59,6 +59,7 @@ function normalizeOverrides(value: unknown): Record<string, boolean> {
 export function normalizeSettings(raw: unknown): AppSettings {
   const source = isRecord(raw) ? raw : {}
   const defaults = DEFAULT_SETTINGS
+  const sourceVersion = typeof source.version === 'number' ? source.version : 1
   const theme = THEMES.includes(source.theme as (typeof THEMES)[number])
     ? (source.theme as AppSettings['theme'])
     : defaults.theme
@@ -79,7 +80,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const preset = PRESETS.includes(ai.preset as AiPreset) ? (ai.preset as AiPreset) : defaults.ai.preset
 
   return {
-    version: 2,
+    version: 3,
     theme,
     density,
     sources: {
@@ -110,14 +111,22 @@ export function normalizeSettings(raw: unknown): AppSettings {
       quickHotkey: asString(system.quickHotkey, defaults.system.quickHotkey).trim(),
       widgetHotkey: asString(system.widgetHotkey, defaults.system.widgetHotkey).trim(),
       closeToTray: asBool(system.closeToTray, defaults.system.closeToTray),
-      startAtLogin: asBool(system.startAtLogin, defaults.system.startAtLogin),
+      startAtLogin: sourceVersion < 3 ? true : asBool(system.startAtLogin, defaults.system.startAtLogin),
       offline: asBool(system.offline, defaults.system.offline)
     },
     widget: {
       enabled: asBool(widget.enabled, defaults.widget.enabled),
       alwaysOnTop: asBool(widget.alwaysOnTop, defaults.widget.alwaysOnTop),
       opacity: asNumber(widget.opacity, defaults.widget.opacity, 0.6, 1),
-      mode: widget.mode === 'recent' ? 'recent' : 'pinned'
+      mode: widget.mode === 'recent' ? 'recent' : 'pinned',
+      display: widget.display === 'collapsed' ? 'collapsed' : 'expanded',
+      collapsedStyle: widget.collapsedStyle === 'icon' ? 'icon' : 'capsule',
+      defaultView:
+        widget.defaultView === 'recent' || widget.defaultView === 'all'
+          ? widget.defaultView
+          : widget.mode === 'recent'
+            ? 'recent'
+            : 'pinned'
     },
     firstRun: asBool(source.firstRun, defaults.firstRun)
   }
@@ -152,7 +161,9 @@ export class SettingsStore {
   private data: AppSettings
 
   constructor(private file: string) {
-    this.data = normalizeSettings(readJsonUnknown(file))
+    const raw = readJsonUnknown(file)
+    this.data = normalizeSettings(raw)
+    if (isRecord(raw) && raw.version !== 3) this.save()
   }
 
   get(): AppSettings {

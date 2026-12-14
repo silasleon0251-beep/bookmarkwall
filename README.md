@@ -2,6 +2,8 @@
 
 把 Edge、Chrome、夸克、豆包等浏览器里散落的收藏，合并成一堵可以在桌面浏览、搜索、整理的卡片墙。点击卡片用默认浏览器打开，标签、备注、置顶和排序都保存在本机。
 
+v0.3 起，常驻后台的是一个轻量原生宿主（托盘 / 快捷键 / 桌面小组件 / 快速搜索）；完整的 Electron 主窗口只在需要时启动，关闭后完全退出，不再占用后台内存。
+
 > 浏览器书签文件全程只读。应用不会写回、删除或移动任何浏览器数据。
 >
 > 新增/编辑/删除只作用于应用内“本地书签”，不会修改浏览器。
@@ -16,13 +18,15 @@
 
 ## 下载
 
-已构建的 Windows 安装包和便携版见 [GitHub Releases](https://github.com/silasleon0251-beep/bookmarkwall/releases)。
+已构建的 Windows 安装包和便携版见 [GitHub Releases](https://github.com/silasleon0251-beep/bookmarkwall/releases)，本地产物在 `release/`。v0.3.0 安装包包含原生宿主；桌面快捷方式会自动把启动转交给宿主。GitHub 上的 Release 是否已更新到 0.3.0，以发布页为准。
 
 ## 功能
 
 - **多来源合并**：自动识别 Edge、Chrome、Chrome 备份、夸克、豆包、千问的书签文件，按 URL 去重，卡片标注来源。
-- **快捷面板**：`Ctrl+Alt+K` 全局呼出悬浮搜索，支持标题/域名/标签/文件夹/备注、多关键词、中文全拼与首字母；方向键选择、Enter 打开、Esc/失焦隐藏。
-- **桌面小组件**：无边框悬浮面板，显示置顶/最近收藏，支持拖动、位置记忆、透明度、置顶开关。
+- **低内存常驻**：原生 C# WinForms 宿主负责后台；实测小组件展开约 13–15 MB、快捷面板打开约 40 MB，关闭主窗口后无 Electron 进程。
+- **快捷面板**：`Ctrl+Alt+K` 全局呼出原生搜索窗口，支持标题/域名/标签/文件夹/备注、多关键词、中文全拼与首字母；方向键选择、Enter 打开、Esc/失焦隐藏。
+- **桌面小组件**：可展开为小窗口，也可收起为胶囊或桌面图标；支持置顶/最近/常用、全部搜索、标签/文件夹/集合、虚拟列表、拖动/缩放/位置记忆。
+- **小组件整理**：置顶、取消置顶、隐藏、取消隐藏；标签/备注/集合等复杂编辑回主界面。
 - **全量卡片墙**：favicon + 域名色块 / 按需网页截图，支持紧凑/舒适密度、按文件夹分组。
 - **搜索与筛选**：标题、网址、域名、文件夹、标签、备注全文搜索；来源、文件夹、标签、集合筛选。
 - **智能视图**：最近添加、最近打开、常用、未分类、已置顶、AI 建议、可能重复、失效链接、已隐藏。
@@ -32,13 +36,30 @@
 - **失效检查**：404/410 判为失效，403/429/超时单独标记，不会误删书签。
 - **备份与迁移**：自动每日备份 + 手动备份；导出 JSON、导出 Netscape HTML、导入 HTML。
 - **AI 分类（可选）**：兼容 OpenAI Chat Completions 接口，支持 DeepSeek / OpenAI / Ollama / 自定义；结果需人工确认后应用。
-- **桌面集成**：托盘、三个全局快捷键、关闭到托盘、单实例、窗口位置记忆、开机自启（安装版）。
+- **桌面集成**：原生托盘、三个全局快捷键、单实例、窗口/挂件位置记忆、开机自启（安装版）。
+
+## 内存与进程
+
+v0.3 的常驻后台是原生宿主，不再保留 Electron 进程：
+
+| 场景 | 专用工作集（本机实测） |
+|---|---:|
+| 关闭主窗口，仅宿主 | 约 12–15 MB |
+| 小组件收起胶囊（135 条示例） | 约 15 MB |
+| 小组件展开（135 条示例） | 约 15 MB |
+| 3000 条合成书签 | 约 16 MB |
+| 原生快捷面板打开 | 约 16–40 MB（测量时机有波动） |
+| 主窗口打开 | 仍为 Electron 水平（约 250–300 MB，仅在主动使用时） |
+
+小组件使用 owner-draw 虚拟列表，只创建可见行；不加载 3000 个控件，也不加载网页内容。
 
 ## 环境要求
 
 - Windows 10/11 x64
 - Node.js ≥ 22（当前开发环境 Node 24）
 - npm（项目使用 npm，不需要 pnpm）
+- 运行安装版需要 .NET Framework 4.8（Windows 10 1903+/Windows 11 已内置）
+- 从源码构建原生宿主需要 .NET SDK 8+（当前开发环境 .NET 10）
 
 ## 开发
 
@@ -57,17 +78,22 @@ node node_modules/electron/install.js
 ## 构建与打包
 
 ```powershell
-npm run build          # 类型检查 + 打包渲染层/主进程到 out/
-npm run dist           # 生成 NSIS 安装包 + portable exe（release/）
+npm run build          # 类型检查 + 打包 Electron 到 out/
+npm run host:build     # 编译原生宿主到 native/dist/
+npm run host:test      # 原生宿主单元测试（xUnit）
+npm run dist           # build + host:build + 生成安装包/便携版
 npm run dist:portable  # 只生成 portable exe
 npm run dist:dir       # 只生成未打包目录，便于快速验证
 ```
 
 打包产物：
 
-- `release/书签墙-Setup-0.2.0.exe`：按用户安装，自动创建桌面/开始菜单快捷方式
-- `release/书签墙-0.2.0-portable.exe`：免安装便携版
+- `release/书签墙-Setup-0.3.0.exe`：按用户安装，自动创建桌面/开始菜单快捷方式
+- `release/书签墙-0.3.0-portable.exe`：免安装便携版
 - `release/win-unpacked/书签墙.exe`：未压缩可执行文件
+- `release/win-unpacked/resources/host/BookmarkWall.Host.exe`：原生宿主
+
+桌面快捷方式启动 Electron 时会自动转交给宿主；宿主再按需启动完整主窗口。登录启动项直接运行宿主，不会打开主窗口。
 
 ## 数据来源
 
@@ -96,12 +122,16 @@ local.json          应用内新建的本地书签
 imported.json       本地导入的书签
 health.json         失效检查结果（90 天清理）
 state.json          主窗口位置与大小
-widget-state.json   桌面小组件位置与大小
-backups/          自动备份（最近 20 份 + 每日 7 份）
-cache/favicons/   favicon 缓存（30 天）
-cache/shots/      网页截图缓存（30 天）
-cache/sources/    原始书签快照
-logs/             运行日志（5MB × 3，轮转；不记录完整 URL）
+widget-state.json   小组件收起/展开位置与形态（宿主管理）
+widget-index.json   Electron 导出的紧凑索引
+widget-index.host.json  宿主离线重建的索引缓存
+widget-sources.json 来源清单（宿主离线刷新用）
+widget-commands.json 小组件置顶/隐藏命令队列
+backups/            自动备份（最近 20 份 + 每日 7 份）
+cache/favicons/     favicon 缓存（30 天）
+cache/shots/        网页截图缓存（30 天）
+cache/sources/      原始书签快照
+logs/               运行日志（5MB × 3，轮转；不记录完整 URL）
 ```
 
 设置里可以打开数据目录/日志目录，也可以清除图片缓存。
@@ -147,11 +177,16 @@ logs/             运行日志（5MB × 3，轮转；不记录完整 URL）
 npm run typecheck
 npm test                 # 单元测试（解析、去重、存储、HTML 导入导出、过滤排序）
 npm run test:e2e         # Playwright + Electron 端到端（fixture 数据、截图、持久化、导出）
+npm run host:test        # 原生宿主 xUnit 测试（解析、去重、命令队列、拼音）
 npm run readonly:record  # 记录真实浏览器书签文件哈希
 npm run verify:readonly  # 校验应用运行后书签文件未被修改
 ```
 
-E2E 会启动真实 Electron 窗口，使用临时 userData 目录，不会影响你的书签和本地数据。
+E2E 会启动真实 Electron 窗口，使用临时 userData 目录，不会影响你的书签和本地数据。宿主内存可单独测量：
+
+```powershell
+powershell -File scripts/measure-host-memory.ps1
+```
 
 ## 只读承诺与技术说明
 
@@ -178,8 +213,8 @@ Chrome 当前 `Bookmarks` 文件为空，应用自动把 `Bookmarks.bak` 作为�
 **快捷面板没出现？**
 确认设置里的快捷面板快捷键已生效；也可以从托盘菜单“快速搜索…”打开。面板失焦会自动隐藏，按 Esc 也可关闭。
 
-**关闭窗口后进程还在？**
-默认“关闭时最小化到托盘”。右键托盘图标可以退出；也可以在设置里关闭该选项。
+**关闭主窗口后还有进程吗？**
+v0.3 默认关闭主窗口会完全退出 Electron，只保留 `BookmarkWall.Host.exe` 原生宿主（约 15 MB）。托盘、快捷键和小组件继续工作；要彻底退出，右键托盘图标选择“退出”。
 
 ## 目录结构
 
@@ -188,11 +223,12 @@ src/main/          Electron 主进程：来源扫描、合并、存储、媒体�
 src/preload/       contextBridge 窄 API
 src/renderer/      React 渲染层（卡片墙、抽屉、设置、AI 审阅）
 shared/            主进程与渲染层共享类型 / zod schema / 默认值
+native/            原生宿主（C# WinForms）与 xUnit 测试
 tests/unit/        Vitest 单元测试
 tests/e2e/         Playwright Electron 测试
 scripts/           图标生成、只读校验、截图工具
 docs/dev/          开发记录、版本发布记录、任务存档
-build/             应用图标
+build/             应用图标、NSIS 安装脚本
 ```
 
 ## 开发文档
@@ -205,7 +241,7 @@ build/             应用图标
 - 云同步、账号、移动端
 - 应用内嵌浏览器
 - 真正的 Windows 壁纸层（WorkerW）；当前小组件是无边框悬浮面板，不是壁纸层
-- Firefox / Brave 等更多浏览器来源（v2.1+）
+- Firefox / Brave 等更多浏览器来源（后续版本）
 
 ## License
 

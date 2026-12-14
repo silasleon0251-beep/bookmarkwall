@@ -584,13 +584,38 @@ export default function SettingsModal({
         />
         <span className="range-value">{Math.round(settings.widget.opacity * 100)}%</span>
       </Row>
-      <Row title="小组件内容" description="置顶收藏；没有置顶时自动显示最近使用">
+      <Row title="首次启动形态" description="首次运行使用；之后记住上次收起/展开状态">
         <select
-          value={settings.widget.mode}
-          onChange={(event) => void applyPatch({ widget: { mode: event.target.value as 'pinned' | 'recent' } })}
+          value={settings.widget.display}
+          onChange={(event) =>
+            void applyPatch({ widget: { display: event.target.value as 'expanded' | 'collapsed' } })
+          }
+        >
+          <option value="expanded">展开小窗口</option>
+          <option value="collapsed">收起为挂件</option>
+        </select>
+      </Row>
+      <Row title="收起样式" description="常驻桌面时的两种挂件形态">
+        <select
+          value={settings.widget.collapsedStyle}
+          onChange={(event) =>
+            void applyPatch({ widget: { collapsedStyle: event.target.value as 'capsule' | 'icon' } })
+          }
+        >
+          <option value="capsule">胶囊 / 窄条</option>
+          <option value="icon">桌面图标</option>
+        </select>
+      </Row>
+      <Row title="默认视图" description="展开后首先显示的内容">
+        <select
+          value={settings.widget.defaultView}
+          onChange={(event) =>
+            void applyPatch({ widget: { defaultView: event.target.value as 'pinned' | 'recent' | 'all' } })
+          }
         >
           <option value="pinned">置顶收藏</option>
           <option value="recent">最近使用</option>
+          <option value="all">全部收藏</option>
         </select>
       </Row>
     </div>
@@ -598,13 +623,13 @@ export default function SettingsModal({
 
   const renderSystem = (): JSX.Element => (
     <div className="settings-pane">
-      <Row title="关闭时最小化到托盘" description="关闭窗口后应用继续在后台运行，可从托盘退出">
+      <Row title="关闭时最小化到托盘（独立模式）" description="原生宿主模式下不生效；关闭主窗口会退出 Electron，只保留宿主">
         <Toggle
           checked={settings.system.closeToTray}
           onChange={(value) => void applyPatch({ system: { closeToTray: value } })}
         />
       </Row>
-      <Row title="开机自动启动" description="登录 Windows 后自动在托盘运行（仅安装版生效）">
+      <Row title="开机自动启动" description="登录 Windows 后启动原生宿主（仅需约 15 MB）">
         <Toggle
           checked={settings.system.startAtLogin}
           onChange={(value) => void applyPatch({ system: { startAtLogin: value } })}

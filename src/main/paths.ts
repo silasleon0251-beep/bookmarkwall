@@ -10,6 +10,10 @@ export interface AppPaths {
   localFile: string
   stateFile: string
   widgetStateFile: string
+  widgetIndexFile: string
+  widgetSourcesFile: string
+  widgetCommandsFile: string
+  widgetHostIndexFile: string
   backupDir: string
   cacheDir: string
   sourceCacheDir: string
@@ -30,6 +34,10 @@ export function resolveAppPaths(userData: string): AppPaths {
     localFile: path.join(userData, 'local.json'),
     stateFile: path.join(userData, 'state.json'),
     widgetStateFile: path.join(userData, 'widget-state.json'),
+    widgetIndexFile: path.join(userData, 'widget-index.json'),
+    widgetSourcesFile: path.join(userData, 'widget-sources.json'),
+    widgetCommandsFile: path.join(userData, 'widget-commands.json'),
+    widgetHostIndexFile: path.join(userData, 'widget-index.host.json'),
     backupDir: path.join(userData, 'backups'),
     cacheDir,
     sourceCacheDir: path.join(cacheDir, 'sources'),

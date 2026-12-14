@@ -1,6 +1,6 @@
 {
   "name": "bookmarkwall",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "书签墙 — 本地多浏览器书签可视化桌面应用",
   "main": "./out/main/index.js",
@@ -14,12 +14,14 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",
+    "host:build": "dotnet publish native/BookmarkWall.Host/BookmarkWall.Host.csproj -c Release -o native/dist",
+    "host:test": "dotnet test native/BookmarkWall.Host.Tests/BookmarkWall.Host.Tests.csproj -c Release",
     "verify:readonly": "node scripts/verify-readonly.mjs",
     "readonly:record": "node scripts/verify-readonly.mjs record",
     "screenshot": "node scripts/demo-screenshot.mjs",
-    "dist": "npm run build && electron-builder --win",
-    "dist:portable": "npm run build && electron-builder --win portable",
-    "dist:dir": "npm run build && electron-builder --win --dir",
+    "dist": "npm run build && npm run host:build && electron-builder --win",
+    "dist:portable": "npm run build && npm run host:build && electron-builder --win portable",
+    "dist:dir": "npm run build && npm run host:build && electron-builder --win --dir",
     "postinstall": "node node_modules/electron/install.js"
   },
   "keywords": [

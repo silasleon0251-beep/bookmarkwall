@@ -9,6 +9,9 @@ files:
   - build/**/*
   - package.json
   - node_modules/zod/**/*
+extraResources:
+  - from: native/dist
+    to: host
 asar: true
 compression: normal
 win:
@@ -29,6 +32,7 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 书签墙
+  include: build/installer.nsh
   artifactName: 书签墙-Setup-${version}.${ext}
 portable:
   artifactName: 书签墙-${version}-portable.${ext}

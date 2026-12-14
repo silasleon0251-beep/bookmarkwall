@@ -1,6 +1,8 @@
+import fs from 'node:fs'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
 import { app, dialog, Menu, protocol, type BrowserWindow, type WebContents } from 'electron'
-import type { HealthInfo, HotkeyId, HotkeyState, Snapshot } from '@shared/types'
+import type { HealthInfo, HotkeyId, HotkeyState, Snapshot, WidgetCommand } from '@shared/types'
 import type { WidgetToggleResult } from '@shared/api'
 import { APP_INTERNAL_NAME } from '@shared/defaults'
 import { importedStoreSchema, localStoreSchema, normalizeHealth } from '@shared/schema'
@@ -13,6 +15,7 @@ import { ImportedStore } from './store/imported'
 import { LocalStore } from './store/local'
 import { listBackups, readBackup } from './store/backups'
 import { SnapshotBuilder } from './snapshot'
+import { canonicalizeUrl, itemKey } from './sources/canonical'
 import { FaviconService } from './media/favicon'
 import { ScreenshotService } from './media/screenshot'
 import { registerMediaProtocol } from './media/protocol'
@@ -33,6 +36,8 @@ import { HotkeyManager } from './shortcuts'
 import { createTray, setAppUserModelId, showTrayHint } from './tray'
 import { SourceWatcher } from './watcher'
 import { UndoStack } from './undo'
+import { writeWidgetData } from './widget-index'
+import { HostIpcClient } from './host-ipc'
 
 app.setName(APP_INTERNAL_NAME)
 const userDataOverride = process.env.BOOKMARKWALL_USER_DATA
@@ -48,7 +53,29 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-const gotLock = app.requestSingleInstanceLock()
+const hostManaged = process.argv.includes('--host-managed')
+
+function delegateToNativeHost(): boolean {
+  if (!app.isPackaged || hostManaged || process.argv.includes('--standalone')) return false
+  const hostExecutable = path.join(process.resourcesPath, 'host', 'BookmarkWall.Host.exe')
+  if (!fs.existsSync(hostExecutable)) return false
+  try {
+    const child = spawn(hostExecutable, ['--open-main'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    })
+    child.unref()
+    setTimeout(() => app.exit(0), 80)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const delegated = delegateToNativeHost()
+
+const gotLock = delegated ? false : app.requestSingleInstanceLock()
 let mainWindow: BrowserWindow | null = null
 let quickWindow: BrowserWindow | null = null
 let widgetWindow: BrowserWindow | null = null
@@ -72,6 +99,7 @@ let transfer: TransferService
 let watcher: SourceWatcher
 let snapshot: Snapshot | null = null
 let hotkeys: HotkeyManager
+let hostIpc: HostIpcClient | null = null
 
 function allWindows(): BrowserWindow[] {
   return [mainWindow, quickWindow, widgetWindow].filter(
@@ -89,6 +117,11 @@ function broadcast(channel: string, payload: unknown): void {
   }
 }
 
+function exportWidgetData(): void {
+  if (!snapshot || !paths || !settings) return
+  writeWidgetData(paths, snapshot, app.getVersion(), settings.get())
+}
+
 function refreshSnapshot(send = true): Snapshot {
   if (!builder) throw new Error('应用尚未初始化')
   try {
@@ -98,6 +131,7 @@ function refreshSnapshot(send = true): Snapshot {
     logError('snapshot build failed', { error: error instanceof Error ? error.message : String(error) })
     if (!snapshot) throw error
   }
+  exportWidgetData()
   if (send) broadcast('bookmarks:changed', snapshot)
   return snapshot as Snapshot
 }
@@ -121,6 +155,8 @@ function quitApp(): void {
   quitting = true
   flushStores()
   try {
+    hostIpc?.close()
+    hostIpc = null
     screenshots?.dispose()
     watcher?.dispose()
     hotkeys?.dispose()
@@ -133,7 +169,7 @@ function quitApp(): void {
 }
 
 function applyLoginItem(): void {
-  if (!app.isPackaged) return
+  if (hostManaged || !app.isPackaged) return
   try {
     const portable = process.env.PORTABLE_EXECUTABLE_FILE
     app.setLoginItemSettings({
@@ -170,6 +206,7 @@ function ensureQuickWindow(): BrowserWindow {
 }
 
 function showQuickWindow(): void {
+  if (hostManaged) return
   const window = ensureQuickWindow()
   positionQuickWindow(window)
   window.show()
@@ -210,6 +247,7 @@ function ensureWidgetWindow(): BrowserWindow {
 }
 
 function showWidgetWindow(persist = true): WidgetToggleResult {
+  if (hostManaged) return { visible: false, enabled: false }
   const window = ensureWidgetWindow()
   applyWidgetSettings(window, settings.get().widget)
   window.showInactive()
@@ -246,6 +284,13 @@ function setWidgetAlwaysOnTop(value: boolean): WidgetToggleResult {
 }
 
 function applyHotkeys(): Record<HotkeyId, HotkeyState> {
+  if (hostManaged) {
+    return {
+      main: { hotkey: settings.get().system.hotkey, registered: true, message: '由原生宿主管理' },
+      quick: { hotkey: settings.get().system.quickHotkey, registered: true, message: '由原生宿主管理' },
+      widget: { hotkey: settings.get().system.widgetHotkey, registered: true, message: '由原生宿主管理' }
+    }
+  }
   const system = settings.get().system
   const result: Record<HotkeyId, HotkeyState> = {
     main: hotkeys.register('main', system.hotkey, () => toggleMainWindow(mainWindow)),
@@ -260,6 +305,7 @@ function applyHotkeys(): Record<HotkeyId, HotkeyState> {
 }
 
 function syncWidgetFromSettings(): void {
+  if (hostManaged) return
   const config = settings.get().widget
   if (config.enabled) {
     const window = ensureWidgetWindow()
@@ -286,6 +332,82 @@ async function runHealthCheck(): Promise<void> {
     refreshSnapshot(true)
   } catch (error) {
     logWarn('health check failed', { error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+function resolveHostKey(command: WidgetCommand): string | null {
+  if (!command) return null
+  if (command.key && getSnapshot().items.some((item) => item.key === command.key)) return command.key
+  if (command.url) {
+    const canonical = canonicalizeUrl(command.url)
+    if (canonical.canonicalUrl) {
+      const key = itemKey(canonical.canonicalUrl)
+      if (getSnapshot().items.some((item) => item.key === key)) return key
+    }
+  }
+  return null
+}
+
+function applyHostCommand(command: WidgetCommand): void {
+  if (!command || !command.id) return
+  const key = resolveHostKey(command)
+  if (!key) {
+    hostIpc?.ack([command.id])
+    return
+  }
+  const current = library.get(key)
+  try {
+    if (command.type === 'opened') {
+      library.update(key, {
+        openCount: current.openCount + 1,
+        lastOpenedAt: new Date().toISOString()
+      })
+    } else if (command.type === 'pin') {
+      const before = library.captureUndo()
+      library.update(key, { pinned: true })
+      undo.push({
+        label: '小组件置顶',
+        undo: () => {
+          library.restoreUndo(before)
+          refreshSnapshot(true)
+        }
+      })
+    } else if (command.type === 'unpin') {
+      const before = library.captureUndo()
+      library.update(key, { pinned: false })
+      undo.push({
+        label: '小组件取消置顶',
+        undo: () => {
+          library.restoreUndo(before)
+          refreshSnapshot(true)
+        }
+      })
+    } else if (command.type === 'hide') {
+      const before = library.captureUndo()
+      library.update(key, { hidden: true })
+      undo.push({
+        label: '小组件隐藏',
+        undo: () => {
+          library.restoreUndo(before)
+          refreshSnapshot(true)
+        }
+      })
+    } else if (command.type === 'unhide') {
+      const before = library.captureUndo()
+      library.update(key, { hidden: false })
+      undo.push({
+        label: '小组件取消隐藏',
+        undo: () => {
+          library.restoreUndo(before)
+          refreshSnapshot(true)
+        }
+      })
+    }
+    refreshSnapshot(true)
+  } catch (error) {
+    logWarn('host command failed', { error: String(error) })
+  } finally {
+    hostIpc?.ack([command.id])
   }
 }
 
@@ -366,6 +488,7 @@ async function initialize(): Promise<void> {
 
   try {
     snapshot = builder.build()
+    exportWidgetData()
   } catch (error) {
     logError('initial snapshot failed', { error: error instanceof Error ? error.message : String(error) })
     snapshot = {
@@ -439,6 +562,11 @@ async function initialize(): Promise<void> {
 
   mainWindow.on('close', (event) => {
     if (quitting) return
+    if (hostManaged) {
+      event.preventDefault()
+      quitApp()
+      return
+    }
     if (settings.get().system.closeToTray) {
       event.preventDefault()
       mainWindow?.hide()
@@ -454,6 +582,12 @@ async function initialize(): Promise<void> {
     if (!settings.get().system.closeToTray && !quitting) quitApp()
   })
 
+  if (hostManaged && process.argv.includes('--open-settings')) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      setTimeout(() => broadcast('ui:open-settings', {}), 350)
+    })
+  }
+
   let focusTimer: NodeJS.Timeout | null = null
   mainWindow.on('focus', () => {
     if (focusTimer) clearTimeout(focusTimer)
@@ -467,34 +601,63 @@ async function initialize(): Promise<void> {
     }, 600)
   })
 
-  tray = createTray({
-    onToggle: () => toggleMainWindow(mainWindow),
-    onShow: () => showMainWindow(mainWindow),
-    onQuick: () => showQuickWindow(),
-    onToggleWidget: () => toggleWidgetWindow(),
-    isWidgetVisible: () => Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()),
-    onRefresh: () => {
-      try {
-        refreshSnapshot(true)
-      } catch {
-        /* ignore */
-      }
-    },
-    onCheck: () => void runHealthCheck(),
-    onSettings: () => {
-      showMainWindow(mainWindow)
-      broadcast('ui:open-settings', {})
-    },
-    onQuit: quitApp
-  })
-
-  applyHotkeys()
-  applyLoginItem()
-  if (settings.get().widget.enabled) {
-    syncWidgetFromSettings()
+  if (hostManaged) {
+    hostIpc = new HostIpcClient({
+      onOpenMain: () => showMainWindow(mainWindow),
+      onToggleMain: () => {
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
+          mainWindow.close()
+        } else {
+          showMainWindow(mainWindow)
+        }
+      },
+      onOpenSettings: () => {
+        showMainWindow(mainWindow)
+        broadcast('ui:open-settings', {})
+      },
+      onRefreshIndex: () => {
+        try {
+          refreshSnapshot(true)
+        } catch {
+          /* ignore */
+        }
+      },
+      onCommand: (command) => applyHostCommand(command),
+      onQuit: () => quitApp()
+    })
+    hostIpc.connect()
   }
-  if (process.argv.includes('--quick')) showQuickWindow()
-  if (process.argv.includes('--widget')) showWidgetWindow(false)
+
+  if (!hostManaged) {
+    tray = createTray({
+      onToggle: () => toggleMainWindow(mainWindow),
+      onShow: () => showMainWindow(mainWindow),
+      onQuick: () => showQuickWindow(),
+      onToggleWidget: () => toggleWidgetWindow(),
+      isWidgetVisible: () => Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()),
+      onRefresh: () => {
+        try {
+          refreshSnapshot(true)
+        } catch {
+          /* ignore */
+        }
+      },
+      onCheck: () => void runHealthCheck(),
+      onSettings: () => {
+        showMainWindow(mainWindow)
+        broadcast('ui:open-settings', {})
+      },
+      onQuit: quitApp
+    })
+
+    applyHotkeys()
+    applyLoginItem()
+    if (settings.get().widget.enabled) {
+      syncWidgetFromSettings()
+    }
+    if (process.argv.includes('--quick')) showQuickWindow()
+    if (process.argv.includes('--widget')) showWidgetWindow(false)
+  }
 
   watcher = new SourceWatcher(() => refreshSnapshot(true), () => builder.getWatchPaths())
   watcher.start()
@@ -506,7 +669,9 @@ async function initialize(): Promise<void> {
   }
 }
 
-if (!gotLock) {
+if (delegated) {
+  /* the native host was started and will launch the managed main window */
+} else if (!gotLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
@@ -514,13 +679,15 @@ if (!gotLock) {
   })
 
   app.on('window-all-closed', () => {
-    if (!settings || !settings.get().system.closeToTray) app.quit()
+    if (hostManaged || !settings || !settings.get().system.closeToTray) app.quit()
   })
 
   app.on('before-quit', () => {
     quitting = true
     flushStores()
     try {
+      hostIpc?.close()
+      hostIpc = null
       screenshots?.dispose()
       watcher?.dispose()
       hotkeys?.dispose()

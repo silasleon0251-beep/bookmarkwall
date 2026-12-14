@@ -16,7 +16,7 @@ export const DEFAULT_TAXONOMY = [
 ]
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  version: 2,
+  version: 3,
   theme: 'dark',
   density: 'comfortable',
   sources: {
@@ -46,14 +46,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
     quickHotkey: 'Control+Alt+K',
     widgetHotkey: 'Control+Alt+Shift+W',
     closeToTray: true,
-    startAtLogin: false,
+    startAtLogin: true,
     offline: false
   },
   widget: {
     enabled: false,
     alwaysOnTop: true,
     opacity: 0.94,
-    mode: 'pinned'
+    mode: 'pinned',
+    display: 'expanded',
+    collapsedStyle: 'capsule',
+    defaultView: 'pinned'
   },
   firstRun: true
 }

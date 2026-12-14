@@ -12,6 +12,9 @@ describe('settings normalization', () => {
     expect(settings.system.widgetHotkey).toBe('Control+Alt+Shift+W')
     expect(settings.widget.enabled).toBe(false)
     expect(settings.widget.alwaysOnTop).toBe(true)
+    expect(settings.widget.display).toBe('expanded')
+    expect(settings.widget.collapsedStyle).toBe('capsule')
+    expect(settings.widget.defaultView).toBe('pinned')
     expect(settings.ai.preset).toBe('deepseek')
   })
 
@@ -19,6 +22,17 @@ describe('settings normalization', () => {
     const settings = normalizeSettings({ widget: { opacity: 2, mode: 'nope' } })
     expect(settings.widget.opacity).toBe(1)
     expect(settings.widget.mode).toBe('pinned')
+  })
+
+  it('migrates v0.2 widget mode and keeps the new display options', () => {
+    const settings = normalizeSettings({
+      widget: { mode: 'recent', display: 'collapsed', collapsedStyle: 'icon', defaultView: 'all' }
+    })
+    expect(settings.widget.defaultView).toBe('all')
+    expect(settings.widget.display).toBe('collapsed')
+    expect(settings.widget.collapsedStyle).toBe('icon')
+    const migrated = normalizeSettings({ widget: { mode: 'recent' } })
+    expect(migrated.widget.defaultView).toBe('recent')
   })
 
   it('keeps valid custom values and source overrides', () => {

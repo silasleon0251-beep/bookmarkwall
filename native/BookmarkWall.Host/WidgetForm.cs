@@ -1,0 +1,759 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace BookmarkWall.Host
+{
+    internal sealed class HostActions
+    {
+        public Action OpenMain { get; set; }
+        public Action OpenQuick { get; set; }
+        public Action ExpandWidget { get; set; }
+        public Action CollapseWidget { get; set; }
+        public Action HideWidget { get; set; }
+        public Action ExitHost { get; set; }
+        public Action OpenSettings { get; set; }
+        public Action RefreshIndex { get; set; }
+        public Action<bool> SetAlwaysOnTop { get; set; }
+    }
+
+    internal sealed class FilterOption
+    {
+        public string Kind { get; set; }
+        public string Id { get; set; }
+        public string Label { get; set; }
+        public override string ToString() { return Label; }
+    }
+
+    internal sealed class WidgetForm : Form
+    {
+        private readonly IndexStore _index;
+        private readonly CommandQueue _commands;
+        private readonly HostSettings _settings;
+        private readonly WidgetStateStore _state;
+        private readonly FaviconCache _favicons;
+        private readonly HostActions _actions;
+        private readonly TextBox _search;
+        private readonly ComboBox _viewBox;
+        private readonly ComboBox _filterBox;
+        private readonly BookmarkList _list;
+        private readonly Label _status;
+        private readonly Button _collapseButton;
+        private readonly Button _pinButton;
+        private readonly Button _mainButton;
+        private readonly Button _closeButton;
+        private readonly Timer _searchTimer;
+        private readonly Timer _stateTimer;
+        private readonly Font _titleFont = new Font("Segoe UI", 10f, FontStyle.Bold);
+        private readonly Font _smallFont = new Font("Segoe UI", 8f);
+        private readonly Font _arrowFont = new Font("Segoe UI", 15f);
+        private bool _expanded;
+        private bool _changing;
+        private bool _dragging;
+        private bool _dragMoved;
+        private Point _dragStart;
+        private Point _formStart;
+        private string _view;
+        private string _filterKind = "all";
+        private string _filterId;
+        private bool _includeHidden;
+        private const int HeaderHeight = 44;
+
+        public WidgetForm(
+            IndexStore index,
+            CommandQueue commands,
+            HostSettings settings,
+            WidgetStateStore state,
+            FaviconCache favicons,
+            HostActions actions)
+        {
+            _index = index;
+            _commands = commands;
+            _settings = settings;
+            _state = state;
+            _favicons = favicons;
+            _actions = actions;
+            _view = settings.Widget.DefaultView;
+            _expanded = state.State.Display != "collapsed";
+
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = settings.Widget.AlwaysOnTop;
+            BackColor = Color.FromArgb(13, 20, 34);
+            ForeColor = Color.FromArgb(233, 238, 251);
+            DoubleBuffered = true;
+            KeyPreview = true;
+            Text = "书签墙 · 小组件";
+            AutoScaleMode = AutoScaleMode.None;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+
+            _search = new TextBox
+            {
+                BorderStyle = BorderStyle.None,
+                BackColor = Color.FromArgb(22, 32, 49),
+                ForeColor = Color.FromArgb(233, 238, 251),
+                Font = new Font("Segoe UI", 10f),
+                TabStop = true
+            };
+            _search.TextChanged += (_, __) =>
+            {
+                _searchTimer.Stop();
+                _searchTimer.Start();
+            };
+            _search.KeyDown += OnSearchKeyDown;
+            Controls.Add(_search);
+
+            _viewBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(22, 32, 49),
+                ForeColor = Color.FromArgb(220, 228, 242),
+                Font = new Font("Segoe UI", 9f),
+                TabStop = true
+            };
+            _viewBox.Items.AddRange(new object[]
+            {
+                new ViewOption("pinned", "置顶"),
+                new ViewOption("recent", "最近"),
+                new ViewOption("frequent", "常用"),
+                new ViewOption("all", "全部")
+            });
+            _viewBox.SelectedIndexChanged += (_, __) =>
+            {
+                if (_changing) return;
+                var selected = _viewBox.SelectedItem as ViewOption;
+                if (selected == null) return;
+                _view = selected.Id;
+                RefreshData();
+            };
+            Controls.Add(_viewBox);
+
+            _filterBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(22, 32, 49),
+                ForeColor = Color.FromArgb(220, 228, 242),
+                Font = new Font("Segoe UI", 9f),
+                TabStop = true
+            };
+            _filterBox.SelectedIndexChanged += (_, __) =>
+            {
+                if (_changing) return;
+                var option = _filterBox.SelectedItem as FilterOption;
+                if (option == null) return;
+                _filterKind = option.Kind;
+                _filterId = option.Id;
+                _includeHidden = option.Kind == "hidden";
+                RefreshData();
+            };
+            Controls.Add(_filterBox);
+
+            _list = new BookmarkList(favicons) { OpenOnSingleClick = true };
+            _list.OpenRequested += OnOpenRequested;
+            _list.ContextRequested += OnRowContext;
+            _list.KeyDown += OnListKeyDown;
+            Controls.Add(_list);
+
+            _status = new Label
+            {
+                AutoSize = false,
+                ForeColor = Color.FromArgb(118, 132, 153),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8f),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            Controls.Add(_status);
+
+            _collapseButton = MakeHeaderButton("⌄", "收起为挂件", (_, __) =>
+            {
+                if (_actions.CollapseWidget != null) _actions.CollapseWidget();
+                else SetDisplay(false, true);
+            });
+            _pinButton = MakeHeaderButton("⌖", "切换窗口置顶", (_, __) =>
+            {
+                TopMost = !TopMost;
+                if (_actions.SetAlwaysOnTop != null) _actions.SetAlwaysOnTop(TopMost);
+                _pinButton.ForeColor = TopMost ? Color.FromArgb(251, 191, 36) : Color.FromArgb(139, 152, 174);
+            });
+            _mainButton = MakeHeaderButton("↗", "打开完整书签墙", (_, __) =>
+            {
+                if (_actions.OpenMain != null) _actions.OpenMain();
+            });
+            _closeButton = MakeHeaderButton("×", "隐藏小组件", (_, __) =>
+            {
+                if (_actions.HideWidget != null) _actions.HideWidget();
+            });
+            Controls.Add(_collapseButton);
+            Controls.Add(_pinButton);
+            Controls.Add(_mainButton);
+            Controls.Add(_closeButton);
+
+            _searchTimer = new Timer { Interval = 160 };
+            _searchTimer.Tick += (_, __) =>
+            {
+                _searchTimer.Stop();
+                RefreshData();
+            };
+            _stateTimer = new Timer { Interval = 450 };
+            _stateTimer.Tick += (_, __) =>
+            {
+                _stateTimer.Stop();
+                SaveBounds();
+            };
+
+            _index.Changed += OnIndexChanged;
+            Load += (_, __) =>
+            {
+                _changing = true;
+                var initialView = _view == "recent" ? 1 : _view == "frequent" ? 2 : _view == "all" ? 3 : 0;
+                if (initialView < _viewBox.Items.Count) _viewBox.SelectedIndex = initialView;
+                _changing = false;
+                ApplySettings();
+                SetDisplay(_expanded, false);
+                BuildFilters();
+                RefreshData();
+            };
+            Shown += (_, __) =>
+            {
+                NativeMethods.ApplyRoundedCorners(Handle);
+                NativeMethods.MakeToolWindow(Handle);
+                EnsureVisible();
+                NativeMethods.SetWindowPos(Handle, TopMost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST,
+                    0, 0, 0, 0, NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE);
+                NativeMethods.SetCueBanner(_search.Handle, "搜索书签、标签、文件夹…");
+            };
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+                cp.ClassStyle |= 0x20000;
+                return cp;
+            }
+        }
+
+        public bool IsExpanded
+        {
+            get { return _expanded; }
+        }
+
+        public void PersistBounds()
+        {
+            SaveBounds();
+        }
+
+        private void EnsureVisible()
+        {
+            var screen = Screen.FromControl(this);
+            var area = screen.WorkingArea;
+            var bounds = Bounds;
+            if (bounds.Right > area.Right) bounds.X = area.Right - bounds.Width - 16;
+            if (bounds.Bottom > area.Bottom) bounds.Y = area.Bottom - bounds.Height - 16;
+            if (bounds.Left < area.Left) bounds.X = area.Left + 16;
+            if (bounds.Top < area.Top) bounds.Y = area.Top + 16;
+            if (bounds != Bounds)
+            {
+                Bounds = bounds;
+                _state.SetBounds(bounds, !_expanded);
+            }
+        }
+
+        public void ApplySettings()
+        {
+            TopMost = _settings.Widget.AlwaysOnTop;
+            Opacity = Math.Max(0.6, Math.Min(1, _settings.Widget.Opacity));
+            if (_state.State.CollapsedStyle != _settings.Widget.CollapsedStyle)
+            {
+                _state.SetStyle(_settings.Widget.CollapsedStyle);
+            }
+            _pinButton.ForeColor = TopMost ? Color.FromArgb(251, 191, 36) : Color.FromArgb(139, 152, 174);
+            if (!_expanded) SetDisplay(false, false);
+        }
+
+        public void SetDisplay(bool expanded, bool persist)
+        {
+            if (expanded && !_expanded) SaveBounds();
+            _expanded = expanded;
+            _changing = true;
+            try
+            {
+                _search.Visible = expanded;
+                _viewBox.Visible = expanded;
+                _filterBox.Visible = expanded;
+                _list.Visible = expanded;
+                _status.Visible = expanded;
+                _collapseButton.Visible = expanded;
+                _pinButton.Visible = expanded;
+                _mainButton.Visible = expanded;
+                _closeButton.Visible = expanded;
+
+                if (expanded)
+                {
+                    MinimumSize = new Size(320, 360);
+                    MaximumSize = new Size(560, 800);
+                    Bounds = ToRectangle(_state.State.Expanded);
+                }
+                else
+                {
+                    var rect = _state.State.Collapsed;
+                    MinimumSize = new Size(rect.Width, rect.Height);
+                    MaximumSize = new Size(rect.Width, rect.Height);
+                    Bounds = ToRectangle(rect);
+                }
+                LayoutChildren();
+                if (persist)
+                {
+                    _state.SetDisplay(expanded ? "expanded" : "collapsed");
+                    if (!expanded) SaveBounds();
+                }
+                Invalidate();
+            }
+            finally
+            {
+                _changing = false;
+            }
+        }
+
+        public void RefreshData()
+        {
+            var items = _index.Query(_view, _filterKind, _filterId, _search.Text, _includeHidden);
+            if (_filterKind == "hidden")
+            {
+                items = _index.Query(_view, "all", null, _search.Text, true).Where(i => i.Hidden).ToList();
+            }
+            _commands.ApplyTo(items);
+            _list.SetItems(items);
+            var index = _index.Index;
+            var updated = index.GeneratedAt;
+            DateTime date;
+            var label = DateTime.TryParse(updated, out date) ? date.ToLocalTime().ToString("HH:mm") : "--:--";
+            _status.Text = items.Count + " 条 · 更新 " + label;
+            if (!string.IsNullOrWhiteSpace(_index.LastError)) _status.Text += " · 数据可能过期";
+            Invalidate();
+        }
+
+        public void BuildFilters()
+        {
+            var previous = _filterBox.SelectedItem as FilterOption;
+            _changing = true;
+            try
+            {
+                var options = new List<FilterOption>
+                {
+                    new FilterOption { Kind = "all", Id = null, Label = "全部范围" },
+                    new FilterOption { Kind = "hidden", Id = null, Label = "已隐藏" }
+                };
+                var tags = _index.Index.Items.SelectMany(i => i.Tags ?? new List<string>())
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(t => t).Take(40);
+                foreach (var tag in tags) options.Add(new FilterOption { Kind = "tag", Id = tag, Label = "标签：" + tag });
+                foreach (var folder in _index.Index.Folders.OrderBy(f => f.Name).Take(40))
+                {
+                    options.Add(new FilterOption
+                    {
+                        Kind = "folder",
+                        Id = string.Join(" / ", folder.Path ?? new List<string>()),
+                        Label = "文件夹：" + folder.Name
+                    });
+                }
+                foreach (var collection in _index.Index.Collections)
+                {
+                    options.Add(new FilterOption { Kind = "collection", Id = collection.Id, Label = "集合：" + collection.Name });
+                }
+                _filterBox.Items.Clear();
+                foreach (var option in options) _filterBox.Items.Add(option);
+                var selected = previous == null ? 0 : Math.Max(0, options.FindIndex(o => o.Kind == previous.Kind && o.Id == previous.Id));
+                if (selected >= _filterBox.Items.Count) selected = 0;
+                _filterBox.SelectedIndex = selected;
+                _changing = false;
+            }
+            finally
+            {
+                _changing = false;
+            }
+        }
+
+        private void LayoutChildren()
+        {
+            if (!_expanded) return;
+            var width = ClientSize.Width;
+            var height = ClientSize.Height;
+            var y = 48;
+            _search.SetBounds(12, y, width - 24, 26);
+            y += 32;
+            _viewBox.SetBounds(12, y, 100, 25);
+            _filterBox.SetBounds(118, y, width - 130, 25);
+            y += 31;
+            _list.SetBounds(0, y, width, Math.Max(40, height - y - 28));
+            _status.SetBounds(12, height - 26, width - 24, 20);
+            var buttonX = width - 118;
+            _collapseButton.SetBounds(buttonX, 8, 24, 24);
+            _pinButton.SetBounds(buttonX + 26, 8, 24, 24);
+            _mainButton.SetBounds(buttonX + 52, 8, 24, 24);
+            _closeButton.SetBounds(buttonX + 78, 8, 24, 24);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutChildren();
+            if (!_changing && _expanded)
+            {
+                _stateTimer.Stop();
+                _stateTimer.Start();
+            }
+            Invalidate();
+        }
+
+        protected override void OnMove(EventArgs e)
+        {
+            base.OnMove(e);
+            if (!_changing)
+            {
+                _stateTimer.Stop();
+                _stateTimer.Start();
+            }
+        }
+
+        private void SaveBounds()
+        {
+            if (_changing || !Visible) return;
+            _state.SetBounds(Bounds, !_expanded);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var background = Color.FromArgb(13, 20, 34);
+            var border = Color.FromArgb(56, 72, 98);
+            using (var brush = new SolidBrush(background))
+            using (var path = BookmarkList.RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), 14))
+            {
+                g.FillPath(brush, path);
+                using (var pen = new Pen(border, 1))
+                {
+                    g.DrawPath(pen, path);
+                }
+            }
+
+            if (!_expanded)
+            {
+                DrawCollapsed(g);
+                return;
+            }
+
+            var dot = new Rectangle(14, 17, 8, 8);
+            using (var brush = new LinearGradientBrush(dot, Color.FromArgb(106, 168, 255), Color.FromArgb(181, 123, 255), 45f))
+            {
+                g.FillEllipse(brush, dot);
+            }
+            TextRenderer.DrawText(g, "书签墙", _titleFont, new Rectangle(28, 8, 150, 28),
+                Color.FromArgb(219, 231, 255), TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            using (var pen = new Pen(Color.FromArgb(30, 42, 62), 1))
+            {
+                g.DrawLine(pen, 0, HeaderHeight, Width, HeaderHeight);
+                g.DrawLine(pen, 0, Height - 28, Width, Height - 28);
+            }
+        }
+
+        private void DrawCollapsed(Graphics g)
+        {
+            if (_state.State.CollapsedStyle == "icon") DrawIcon(g);
+            else DrawCapsule(g);
+        }
+
+        private void DrawCapsule(Graphics g)
+        {
+            var items = _index.Query("pinned", "all", null, "", false).Take(4).ToList();
+            if (items.Count == 0) items = _index.Query("recent", "all", null, "", false).Take(4).ToList();
+            var x = 14;
+            using (var brush = new LinearGradientBrush(new Rectangle(14, 14, 16, 16), Color.FromArgb(106, 168, 255), Color.FromArgb(181, 123, 255), 45f))
+            {
+                g.FillEllipse(brush, new Rectangle(14, 14, 16, 16));
+            }
+            x = 38;
+            foreach (var item in items.Take(3))
+            {
+                using (var brush = new SolidBrush(Color.FromArgb(238, 243, 251)))
+                using (var path = BookmarkList.RoundRect(new Rectangle(x, 10, 24, 24), 6))
+                {
+                    g.FillPath(brush, path);
+                }
+                var icon = _favicons.Get(item.FaviconKey);
+                if (icon != null) g.DrawImage(icon, x + 4, 14, 16, 16);
+                x += 26;
+            }
+            var count = _index.Index.Items.Count(i => !i.Hidden);
+            TextRenderer.DrawText(g, count + " 条", _smallFont, new Rectangle(x + 2, 8, Width - x - 36, 28),
+                Color.FromArgb(139, 152, 174), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, "‹", _arrowFont, new Rectangle(Width - 32, 6, 22, 30),
+                Color.FromArgb(139, 152, 174), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+
+        private void DrawIcon(Graphics g)
+        {
+            var items = _index.Query("pinned", "all", null, "", false).Take(1).ToList();
+            var item = items.FirstOrDefault();
+            using (var brush = new SolidBrush(Color.FromArgb(238, 243, 251)))
+            using (var path = BookmarkList.RoundRect(new Rectangle(8, 8, 40, 40), 10))
+            {
+                g.FillPath(brush, path);
+            }
+            if (item != null)
+            {
+                var icon = _favicons.Get(item.FaviconKey);
+                if (icon != null) g.DrawImage(icon, 12, 12, 32, 32);
+                else TextRenderer.DrawText(g, "书", _arrowFont, new Rectangle(8, 8, 40, 40),
+                    Color.FromArgb(45, 84, 160), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+            var count = _index.Index.Items.Count(i => !i.Hidden);
+            using (var brush = new SolidBrush(Color.FromArgb(106, 168, 255)))
+            {
+                g.FillEllipse(brush, new Rectangle(Width - 25, Height - 24, 19, 19));
+            }
+            TextRenderer.DrawText(g, count > 99 ? "99+" : count.ToString(), _smallFont,
+                new Rectangle(Width - 27, Height - 24, 22, 19), Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                ShowContextMenu(e.Location);
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            if (!_expanded || e.Y <= HeaderHeight)
+            {
+                _dragging = true;
+                _dragMoved = false;
+                _dragStart = Cursor.Position;
+                _formStart = Location;
+                Capture = true;
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!_dragging) return;
+            var delta = new Size(Cursor.Position.X - _dragStart.X, Cursor.Position.Y - _dragStart.Y);
+            if (!_dragMoved && (Math.Abs(delta.Width) > 4 || Math.Abs(delta.Height) > 4)) _dragMoved = true;
+            if (_dragMoved) Location = new Point(_formStart.X + delta.Width, _formStart.Y + delta.Height);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (!_dragging) return;
+            _dragging = false;
+            Capture = false;
+            if (_dragMoved)
+            {
+                SaveBounds();
+            }
+            else if (!_expanded)
+            {
+                SetDisplay(true, true);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape)
+            {
+                if (_expanded && _actions.CollapseWidget != null) _actions.CollapseWidget();
+                else if (_actions.HideWidget != null) _actions.HideWidget();
+                e.Handled = true;
+            }
+            else if (e.Control && e.KeyCode == Keys.F)
+            {
+                if (!_expanded) SetDisplay(true, true);
+                _search.Focus();
+                e.Handled = true;
+            }
+        }
+
+        private void OnSearchKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                if (_actions.CollapseWidget != null) _actions.CollapseWidget();
+                else SetDisplay(false, true);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Down)
+            {
+                _list.Focus();
+                e.Handled = true;
+            }
+        }
+
+        private void OnListKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                if (_actions.CollapseWidget != null) _actions.CollapseWidget();
+                else SetDisplay(false, true);
+                e.Handled = true;
+            }
+        }
+
+        private void OnIndexChanged()
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(OnIndexChanged));
+                return;
+            }
+            BuildFilters();
+            RefreshData();
+        }
+
+        private void OnOpenRequested(WidgetIndexItem item)
+        {
+            if (item == null) return;
+            _commands.Enqueue(item, "opened");
+            NativeMethods.OpenUrl(item.Url);
+            RefreshData();
+        }
+
+        private void OnPinRequested(WidgetIndexItem item)
+        {
+            if (item == null) return;
+            _commands.Enqueue(item, item.Pinned ? "unpin" : "pin");
+            item.Pinned = !item.Pinned;
+            RefreshData();
+        }
+
+        private void OnHideRequested(WidgetIndexItem item)
+        {
+            if (item == null) return;
+            _commands.Enqueue(item, item.Hidden ? "unhide" : "hide");
+            item.Hidden = !item.Hidden;
+            RefreshData();
+        }
+
+        private void OnRowContext(WidgetIndexItem item, Point location)
+        {
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("打开", null, (_, __) => OnOpenRequested(item));
+            menu.Items.Add(item.Pinned ? "取消置顶" : "置顶", null, (_, __) => OnPinRequested(item));
+            menu.Items.Add(item.Hidden ? "取消隐藏" : "隐藏", null, (_, __) => OnHideRequested(item));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("在完整书签墙中编辑", null, (_, __) =>
+            {
+                if (_actions.OpenMain != null) _actions.OpenMain();
+            });
+            menu.Show(_list, location);
+        }
+
+        private void ShowContextMenu(Point location)
+        {
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("收起为挂件", null, (_, __) =>
+            {
+                if (_actions.CollapseWidget != null) _actions.CollapseWidget();
+                else SetDisplay(false, true);
+            });
+            menu.Items.Add("快速搜索", null, (_, __) => { if (_actions.OpenQuick != null) _actions.OpenQuick(); });
+            menu.Items.Add("打开完整书签墙", null, (_, __) => { if (_actions.OpenMain != null) _actions.OpenMain(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("刷新索引", null, (_, __) => { if (_actions.RefreshIndex != null) _actions.RefreshIndex(); });
+            menu.Items.Add("隐藏小组件", null, (_, __) => { if (_actions.HideWidget != null) _actions.HideWidget(); });
+            menu.Items.Add("退出书签墙", null, (_, __) => { if (_actions.ExitHost != null) _actions.ExitHost(); });
+            menu.Show(this, location);
+        }
+
+        private Button MakeHeaderButton(string text, string tooltip, EventHandler onClick)
+        {
+            var button = new Button
+            {
+                Text = text,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(13, 20, 34),
+                ForeColor = Color.FromArgb(139, 152, 174),
+                Font = new Font("Segoe UI Symbol", 10f),
+                TabStop = false,
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(31, 45, 66);
+            button.AccessibleName = tooltip;
+            button.Click += onClick;
+            return button;
+        }
+
+        private static Rectangle ToRectangle(RectState rect)
+        {
+            return new Rectangle(rect.X, rect.Y, rect.Width, rect.Height);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_NCHITTEST && _expanded)
+            {
+                var screen = new Point((short)(m.LParam.ToInt32() & 0xFFFF), (short)((m.LParam.ToInt32() >> 16) & 0xFFFF));
+                var client = PointToClient(screen);
+                const int grip = 6;
+                var left = client.X <= grip;
+                var right = client.X >= ClientSize.Width - grip;
+                var top = client.Y <= grip;
+                var bottom = client.Y >= ClientSize.Height - grip;
+                if (left && top) { m.Result = new IntPtr(NativeMethods.HTTOPLEFT); return; }
+                if (right && top) { m.Result = new IntPtr(NativeMethods.HTTOPRIGHT); return; }
+                if (left && bottom) { m.Result = new IntPtr(NativeMethods.HTBOTTOMLEFT); return; }
+                if (right && bottom) { m.Result = new IntPtr(NativeMethods.HTBOTTOMRIGHT); return; }
+                if (left) { m.Result = new IntPtr(NativeMethods.HTLEFT); return; }
+                if (right) { m.Result = new IntPtr(NativeMethods.HTRIGHT); return; }
+                if (top) { m.Result = new IntPtr(NativeMethods.HTTOP); return; }
+                if (bottom) { m.Result = new IntPtr(NativeMethods.HTBOTTOM); return; }
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _index.Changed -= OnIndexChanged;
+                _searchTimer.Dispose();
+                _stateTimer.Dispose();
+                _titleFont.Dispose();
+                _smallFont.Dispose();
+                _arrowFont.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class ViewOption
+    {
+        public string Id { get; }
+        public string Label { get; }
+        public ViewOption(string id, string label)
+        {
+            Id = id;
+            Label = label;
+        }
+        public override string ToString() { return Label; }
+    }
+}

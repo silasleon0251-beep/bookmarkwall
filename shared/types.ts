@@ -189,7 +189,7 @@ export interface AiSettings {
 }
 
 export interface AppSettings {
-  version: 2
+  version: number
   theme: ThemeMode
   density: Density
   sources: {
@@ -220,6 +220,9 @@ export interface AppSettings {
     alwaysOnTop: boolean
     opacity: number
     mode: WidgetMode
+    display: WidgetDisplay
+    collapsedStyle: WidgetCollapsedStyle
+    defaultView: WidgetDefaultView
   }
   firstRun: boolean
 }
@@ -342,6 +345,64 @@ export interface HotkeyState {
 
 export type HotkeyId = 'main' | 'quick' | 'widget'
 export type WidgetMode = 'pinned' | 'recent'
+export type WidgetDisplay = 'expanded' | 'collapsed'
+export type WidgetCollapsedStyle = 'capsule' | 'icon'
+export type WidgetDefaultView = 'pinned' | 'recent' | 'all'
+
+export interface WidgetIndexItem {
+  key: string
+  title: string
+  url: string
+  domain: string
+  scheme: Scheme
+  sourceIds: string[]
+  sourceLabels: string[]
+  folderPath: string[]
+  tags: string[]
+  collectionIds: string[]
+  pinned: boolean
+  hidden: boolean
+  openCount: number
+  lastOpenedAt: string | null
+  addedAt: string | null
+  faviconKey: string
+  searchText: string
+}
+
+export interface WidgetIndex {
+  schemaVersion: number
+  generatedAt: string
+  appVersion: string
+  items: WidgetIndexItem[]
+  collections: Array<{ id: string; name: string; itemKeys: string[] }>
+  folders: Array<{ key: string; name: string; path: string[]; count: number; sourceId: string }>
+  sources: Array<{ id: string; label: string; browser: string; enabled: boolean; count: number }>
+}
+
+export interface WidgetSourcesManifest {
+  schemaVersion: number
+  generatedAt: string
+  sources: Array<{
+    id: string
+    label: string
+    browser: string
+    profile: string
+    filePath: string
+    enabled: boolean
+    kind: string
+    fromBackup: boolean
+  }>
+}
+
+export type WidgetCommandType = 'pin' | 'unpin' | 'hide' | 'unhide' | 'opened'
+
+export interface WidgetCommand {
+  id: string
+  type: WidgetCommandType
+  key: string
+  url: string
+  createdAt: string
+}
 export type WindowMode = 'main' | 'quick' | 'widget'
 
 export interface UndoState {
