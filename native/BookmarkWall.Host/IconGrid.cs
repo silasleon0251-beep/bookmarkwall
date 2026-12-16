@@ -28,6 +28,7 @@ namespace BookmarkWall.Host
         private const int PageSize = Columns * Rows;
 
         public event Action<WidgetIndexItem> OpenRequested;
+        public event Action<int> PageChanged;
         public event Action<WidgetIndexItem, Point> ContextRequested;
 
         public IconGrid(FaviconCache favicons, HostPaths paths, WidgetSettings settings)
@@ -51,11 +52,21 @@ namespace BookmarkWall.Host
             get { return _page; }
         }
 
-        public void SetItems(List<WidgetIndexItem> items)
+        public void SetItems(List<WidgetIndexItem> items, int page = 0)
         {
             _items = items ?? new List<WidgetIndexItem>();
-            _page = 0;
+            _page = Math.Max(0, Math.Min(PageCount - 1, page));
             _hover = -1;
+            Invalidate();
+        }
+
+        private void ChangePage(int page)
+        {
+            var next = Math.Max(0, Math.Min(PageCount - 1, page));
+            if (next == _page) return;
+            _page = next;
+            _hover = -1;
+            PageChanged?.Invoke(_page);
             Invalidate();
         }
 
@@ -191,14 +202,9 @@ namespace BookmarkWall.Host
                 g.DrawString("‹", _labelFont, brush, left, _center);
                 g.DrawString("›", _labelFont, brush, right, _center);
             }
-            var pages = PageCount;
-            var total = pages * 12;
-            var start = (Width - total) / 2;
-            for (var i = 0; i < pages; i++)
-            {
-                using (var brush = new SolidBrush(i == _page ? palette.Accent : palette.Border))
-                    g.FillEllipse(brush, start + i * 12, y, 7, 7);
-            }
+            using (var brush = new SolidBrush(palette.TextSoft))
+                g.DrawString((_page + 1) + " / " + PageCount, _labelFont, brush,
+                    new Rectangle(36, y - 8, Width - 72, 22), _center);
         }
 
         private int HitItem(Point point)
@@ -251,8 +257,8 @@ namespace BookmarkWall.Host
             if (e.Button != MouseButtons.Left) return;
             if (_items.Count > PageSize && e.Y >= Height - 30)
             {
-                if (e.X < Width / 2 && _page > 0) _page -= 1;
-                else if (e.X >= Width / 2 && _page < PageCount - 1) _page += 1;
+                if (e.X < Width / 2 && _page > 0) ChangePage(_page - 1);
+                else if (e.X >= Width / 2 && _page < PageCount - 1) ChangePage(_page + 1);
                 Invalidate();
                 return;
             }
@@ -272,7 +278,7 @@ namespace BookmarkWall.Host
             next = Math.Max(0, Math.Min(PageCount - 1, next));
             if (next != _page)
             {
-                _page = next;
+                ChangePage(next);
                 Invalidate();
             }
         }
@@ -288,13 +294,13 @@ namespace BookmarkWall.Host
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Left && _page > 0)
             {
-                _page -= 1;
+                ChangePage(_page - 1);
                 Invalidate();
                 e.Handled = true;
             }
             else if (e.KeyCode == Keys.Right && _page < PageCount - 1)
             {
-                _page += 1;
+                ChangePage(_page + 1);
                 Invalidate();
                 e.Handled = true;
             }

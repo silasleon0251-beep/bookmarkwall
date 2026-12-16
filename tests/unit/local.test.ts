@@ -62,6 +62,34 @@ describe('local bookmark store', () => {
     expect(instance.getAll()[0].url).toContain('/old')
   })
 
+  it('keeps valid records and the original file when one row is malformed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookmarkwall-mixed-'))
+    dirs.push(dir)
+    const file = path.join(dir, 'local.json')
+    const original = JSON.stringify({ items: [
+      { id: 'a', url: 'https://a.invalid' }, { id: 'bad' }, { id: 'b', url: 'https://b.invalid' }
+    ] })
+    fs.writeFileSync(file, original)
+    const store = new LocalStore(file)
+    store.load()
+    expect(store.getAll().map(row => row.id)).toEqual(['a', 'b'])
+    expect(store.warning).toContain('1 条')
+    store.create({ url: 'https://c.invalid' })
+    const restarted = new LocalStore(file)
+    restarted.load()
+    expect(restarted.getAll()).toHaveLength(3)
+    const copy = fs.readdirSync(dir).find(name => name.includes('.corrupt-'))!
+    expect(fs.readFileSync(path.join(dir, copy), 'utf8')).toBe(original)
+  })
+
+  it('leaves the live list untouched if a write fails', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookmarkwall-blocked-'))
+    dirs.push(dir)
+    const store = new LocalStore(dir)
+    expect(() => store.create({ url: 'https://a.invalid' })).toThrow()
+    expect(store.getAll()).toHaveLength(0)
+  })
+
   it('quarantines corrupt local data', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookmarkwall-local-corrupt-'))
     dirs.push(dir)

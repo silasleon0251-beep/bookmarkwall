@@ -4,21 +4,21 @@ import { dialog, type BrowserWindow, type FileFilter, type OpenDialogOptions, ty
 import type {
   BackupInfo,
   ExportResult,
-  HealthInfo,
   ImportResult,
   Snapshot,
   TransferBundle
 } from '@shared/types'
-import { importedStoreSchema, localStoreSchema, normalizeHealth } from '@shared/schema'
+import { z } from 'zod'
+import { healthStoreSchema, healthEntrySchema, importedStoreSchema, localStoreSchema, librarySchema } from '@shared/schema'
 import type { AppPaths } from '../paths'
 import type { HealthStore } from '../store/health'
 import type { ImportedStore } from '../store/imported'
 import type { LocalStore } from '../store/local'
-import type { LibraryData, LibraryStore } from '../store/library'
+import type { LibraryStore } from '../store/library'
 import { normalizeLibrary } from '../store/library'
 import type { SettingsStore } from '../store/settings'
 import { createBackup, listBackups, readBackup } from '../store/backups'
-import { ensureDir, writeJsonAtomic, writeTextAtomic } from '../store/atomic'
+import { ensureDir, readJsonUnknown, writeJsonAtomic, writeTextAtomic } from '../store/atomic'
 import { buildNetscapeHtml, parseNetscapeHtml } from './html'
 import { logWarn } from '../logger'
 
@@ -70,7 +70,7 @@ function collectIconFiles(deps: TransferDeps): Record<string, string> {
       const file = path.join(deps.paths.iconDir, name)
       if (fs.existsSync(file)) icons[name] = fs.readFileSync(file).toString('base64')
     } catch {
-      /* best effort */
+      throw new Error('无法读取自定义图标，请检查数据目录权限。')
     }
   }
   return icons
@@ -86,7 +86,7 @@ export function ensureDailyBackup(deps: TransferDeps): void {
 export class TransferService {
   constructor(private deps: TransferDeps) {}
 
-  backupNow(): BackupInfo | null {
+  backupNow(): BackupInfo {
     return createBackup(this.deps.paths.backupDir, backupPayload(this.deps))
   }
 
@@ -117,7 +117,6 @@ export class TransferService {
   }
 
   async exportJson(parent: BrowserWindow | null): Promise<ExportResult> {
-    const snapshot = this.deps.getSnapshot()
     const file = await this.savePath(parent, `书签墙备份-${stamp()}.json`, [{ name: 'JSON 备份', extensions: ['json'] }])
     if (!file) return { path: '', count: 0 }
     const bundle: TransferBundle = {
@@ -132,7 +131,7 @@ export class TransferService {
       icons: collectIconFiles(this.deps)
     }
     writeJsonAtomic(file, bundle)
-    return { path: file, count: snapshot.items.length }
+    return { path: file, count: this.deps.local.data.items.length + this.deps.imported.data.items.length }
   }
 
   async exportHtml(parent: BrowserWindow | null): Promise<ExportResult> {
@@ -165,44 +164,89 @@ export class TransferService {
     return { imported: added, skipped: parsed.length - added, total: parsed.length }
   }
 
-  restore(id: string): Snapshot {
-    const bundle = readBackup(this.deps.paths.backupDir, id)
-    if (!bundle) throw new Error('备份文件不存在或格式不正确')
+  async restore(parent: BrowserWindow | null, id: string | null): Promise<Snapshot | null> {
+    let raw: unknown
+    if (id === null) {
+      const options: OpenDialogOptions = { properties: ['openFile'], filters: [{ name: '书签墙备份', extensions: ['json'] }] }
+      const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
+      if (result.canceled || !result.filePaths[0]) return null
+      raw = readJsonUnknown(result.filePaths[0])
+    } else {
+      raw = readBackup(this.deps.paths.backupDir, id)
+    }
+    const parsed = restoreSchema.safeParse(raw)
+    if (!parsed.success) throw new Error('备份格式不完整或版本不支持，未覆盖任何数据。')
+    const bundle = parsed.data
+    const { library, local, imported, health, paths } = this.deps
+    const next = normalizeLibrary(bundle.library)
+    for (const meta of Object.values(next.items)) {
+      if (meta.icon && !iconName.test(meta.icon)) throw new Error('备份中的图标文件名无效')
+    }
+    const localLine = bundle.local
+      ? '本地书签 ' + local.data.items.length + ' → ' + bundle.local.items.length + ' 条'
+      : '旧版备份未包含本地书签，现有本地书签将保留'
+    const options: Electron.MessageBoxOptions = {
+      type: 'warning', buttons: ['取消', '备份当前数据并恢复'], defaultId: 0, cancelId: 0,
+      message: '确认用备份替换当前数据？',
+      detail: [localLine, '导入书签 ' + imported.data.items.length + ' → ' + bundle.imported.items.length + ' 条',
+        '整理记录 ' + Object.keys(library.data.items).length + ' → ' + Object.keys(next.items).length + ' 条',
+        '将替换标签、备注、置顶、排序、页面、文件夹、集合、保存视图、检查结果，并还原备份中的图标。',
+        '浏览器原始书签和应用设置保持不变。'].join('\n')
+    }
+    const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+    if (answer.response !== 1) return null
     this.backupNow()
-    const libraryData: LibraryData = normalizeLibrary(bundle.library)
-    this.deps.library.replaceAll(libraryData)
-
-    const importedParsed = importedStoreSchema.safeParse(bundle.imported)
-    if (importedParsed.success) {
-      this.deps.imported.replaceAll(importedParsed.data.items)
+    // Receipts identify deliveries on this machine, independent of the restored content.
+    next.widgetReceipts = library.data.widgetReceipts
+    const files = new Map<string, string | Buffer>()
+    for (const [name, data] of Object.entries(bundle.icons ?? {})) {
+      files.set(path.join(paths.iconDir, name), Buffer.from(data, 'base64'))
     }
-
-    const localParsed = localStoreSchema.safeParse(bundle.local)
-    if (localParsed.success) {
-      this.deps.local.replaceAll(localParsed.data.items)
-    }
-
-    const cleaned: Record<string, HealthInfo> = {}
-    const healthRaw = bundle.health as { items?: Record<string, unknown> } | undefined
-    if (healthRaw?.items) {
-      for (const [key, value] of Object.entries(healthRaw.items)) {
-        const normalized = normalizeHealth(value)
-        if (normalized) cleaned[key] = normalized
-      }
-    }
-    this.deps.health.replaceAll(cleaned)
-    if (bundle.icons && typeof bundle.icons === 'object') {
-      ensureDir(this.deps.paths.iconDir)
-      for (const [name, data] of Object.entries(bundle.icons)) {
-        if (!/^[a-z0-9-]+\.(png|ico|webp)$/i.test(name) || typeof data !== 'string') continue
-        try {
-          fs.writeFileSync(path.join(this.deps.paths.iconDir, name), Buffer.from(data, 'base64'))
-        } catch {
-          /* ignore corrupt icon payload */
-        }
-      }
-    }
-    logWarn('backup restored', { id })
+    files.set(paths.libraryFile, JSON.stringify(next, null, 2))
+    files.set(paths.importedFile, JSON.stringify(bundle.imported, null, 2))
+    files.set(paths.healthFile, JSON.stringify(bundle.health, null, 2))
+    if (bundle.local) files.set(paths.localFile, JSON.stringify(bundle.local, null, 2))
+    replaceFiles(files)
+    library.load()
+    imported.load()
+    health.load()
+    if (bundle.local) local.load()
+    library.warning = imported.warning = ''
+    if (bundle.local) local.warning = ''
+    logWarn('backup restored', { external: id === null })
     return this.deps.refresh()
+  }
+}
+
+const iconName = /^[a-z0-9-]+\.(png|ico|webp)$/i
+const restoreSchema = z.object({
+  format: z.literal('bookmarkwall-backup'),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  library: librarySchema,
+  imported: importedStoreSchema,
+  local: localStoreSchema.optional(),
+  health: healthStoreSchema.extend({ items: z.record(z.string(), healthEntrySchema) }),
+  icons: z.record(z.string().regex(iconName), z.base64().min(1)).optional()
+}).refine(data => data.version === 1 || !!data.local)
+
+function replaceFiles(files: Map<string, string | Buffer>): void {
+  const previous = new Map<string, Buffer | null>()
+  try {
+    for (const [file, data] of files) {
+      const before = fs.existsSync(file) ? fs.readFileSync(file) : null
+      writeTextAtomic(file, data)
+      previous.set(file, before)
+    }
+  } catch {
+    let failed = false
+    for (const [file, data] of previous) {
+      try {
+        if (data === null) fs.unlinkSync(file)
+        else writeTextAtomic(file, data)
+      } catch {
+        failed = true
+      }
+    }
+    throw new Error(failed ? '恢复中断且回滚不完整，请检查恢复前的备份。' : '恢复失败，已保留原数据。')
   }
 }

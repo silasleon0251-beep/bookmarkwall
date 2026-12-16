@@ -39,21 +39,16 @@ namespace BookmarkWall.Host
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
             var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var text = JsonConvert.SerializeObject(value, Formatting.Indented, Settings) + Environment.NewLine;
-            File.WriteAllText(temp, text, new UTF8Encoding(false));
-            if (File.Exists(file))
+            try
             {
-                try
-                {
-                    File.Replace(temp, file, null);
-                    return;
-                }
-                catch
-                {
-                    /* fall through to move */
-                }
+                File.WriteAllText(temp, text, new UTF8Encoding(false));
+                if (File.Exists(file)) File.Replace(temp, file, null);
+                else File.Move(temp, file);
             }
-            if (File.Exists(file)) File.Delete(file);
-            File.Move(temp, file);
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
         }
     }
 }

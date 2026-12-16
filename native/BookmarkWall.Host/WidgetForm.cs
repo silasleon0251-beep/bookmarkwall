@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -19,6 +19,7 @@ namespace BookmarkWall.Host
         public Action OpenSettings { get; set; }
         public Action RefreshIndex { get; set; }
         public Action<bool> SetAlwaysOnTop { get; set; }
+        public Func<string, bool> OpenBookmark { get; set; } = NativeMethods.OpenUrl;
     }
 
     internal sealed class FilterOption
@@ -46,6 +47,7 @@ namespace BookmarkWall.Host
         private readonly Button _pinButton;
         private readonly Button _mainButton;
         private readonly Button _closeButton;
+        private readonly Button _settingsButton;
         private readonly Timer _searchTimer;
         private readonly Timer _stateTimer;
         private readonly Font _titleFont = new Font("Segoe UI", 10f, FontStyle.Bold);
@@ -55,13 +57,15 @@ namespace BookmarkWall.Host
         private bool _changing;
         private bool _dragging;
         private bool _dragMoved;
+        private ContextMenuStrip _activeMenu;
+        public bool IsInteracting => _dragging || Capture || _viewBox.DroppedDown || _filterBox.DroppedDown || (_activeMenu != null && _activeMenu.Visible);
         private Point _dragStart;
         private Point _formStart;
         private string _view;
         private string _filterKind = "all";
         private string _filterId;
         private bool _includeHidden;
-        private const int HeaderHeight = 44;
+        private const int HeaderHeight = 46;
 
         public WidgetForm(
             IndexStore index,
@@ -77,7 +81,10 @@ namespace BookmarkWall.Host
             _state = state;
             _favicons = favicons;
             _actions = actions;
-            _view = settings.Widget.DefaultView;
+            var saved = state.State;
+            _view = new[] { "pinned", "recent", "frequent", "all" }.Contains(saved.View) ? saved.View : settings.Widget.DefaultView;
+            _filterKind = saved.FilterKind ?? "all";
+            _filterId = saved.FilterId;
             _expanded = state.State.Display != "collapsed";
 
             FormBorderStyle = FormBorderStyle.None;
@@ -100,10 +107,13 @@ namespace BookmarkWall.Host
                 Font = new Font("Segoe UI", 10f),
                 TabStop = true
             };
+            _search.Text = saved.Query ?? "";
+            _search.AccessibleName = "搜索小组件书签";
             _search.TextChanged += (_, __) =>
             {
                 _searchTimer.Stop();
                 _searchTimer.Start();
+                _state.State.Page = 0;
             };
             _search.KeyDown += OnSearchKeyDown;
             Controls.Add(_search);
@@ -130,6 +140,7 @@ namespace BookmarkWall.Host
                 var selected = _viewBox.SelectedItem as ViewOption;
                 if (selected == null) return;
                 _view = selected.Id;
+                _state.State.Page = 0;
                 RefreshData();
             };
             Controls.Add(_viewBox);
@@ -151,12 +162,19 @@ namespace BookmarkWall.Host
                 _filterKind = option.Kind;
                 _filterId = option.Id;
                 _includeHidden = option.Kind == "hidden";
+                _state.State.Page = 0;
                 RefreshData();
             };
             Controls.Add(_filterBox);
 
             _list = new IconGrid(favicons, index.Paths, settings.Widget);
             _list.OpenRequested += OnOpenRequested;
+            _list.PageChanged += page =>
+            {
+                _state.State.Page = page;
+                _stateTimer.Stop();
+                _stateTimer.Start();
+            };
             _list.ContextRequested += OnRowContext;
             _list.KeyDown += OnListKeyDown;
             Controls.Add(_list);
@@ -190,6 +208,8 @@ namespace BookmarkWall.Host
             {
                 if (_actions.HideWidget != null) _actions.HideWidget();
             });
+            _settingsButton = MakeHeaderButton("⚙", "小组件设置", (_, __) => _actions.OpenSettings?.Invoke());
+            Controls.Add(_settingsButton);
             Controls.Add(_collapseButton);
             Controls.Add(_pinButton);
             Controls.Add(_mainButton);
@@ -291,6 +311,13 @@ namespace BookmarkWall.Host
             _filterBox.ForeColor = palette.Text;
             _status.ForeColor = palette.Muted;
             _list.BackColor = palette.Background;
+            foreach (var button in new[] { _settingsButton, _mainButton, _collapseButton, _closeButton, _pinButton })
+            {
+                button.BackColor = palette.Background2;
+                button.ForeColor = palette.TextSoft;
+                button.FlatAppearance.MouseOverBackColor = palette.Hover;
+            }
+            _pinButton.ForeColor = TopMost ? palette.Accent : palette.TextSoft;
             _list.ApplySettings();
             foreach (var button in new[] { _collapseButton, _mainButton, _closeButton })
             {
@@ -322,6 +349,7 @@ namespace BookmarkWall.Host
                 _pinButton.Visible = expanded;
                 _mainButton.Visible = expanded;
                 _closeButton.Visible = expanded;
+                _settingsButton.Visible = expanded;
 
                 if (expanded)
                 {
@@ -352,13 +380,20 @@ namespace BookmarkWall.Host
 
         public void RefreshData()
         {
-            var items = _index.Query(_view, _filterKind, _filterId, _search.Text, _includeHidden);
+            var items = _index.Query(_view, _filterKind, _filterId, _search.Text, _includeHidden, _commands);
             if (_filterKind == "hidden")
             {
-                items = _index.Query(_view, "all", null, _search.Text, true).Where(i => i.Hidden).ToList();
+                items = _index.Query(_view, "all", null, _search.Text, true, _commands).Where(i => i.Hidden).ToList();
             }
-            _commands.ApplyTo(items);
-            _list.SetItems(items);
+            _list.SetItems(items, _state.State.Page);
+            var state = _state.State;
+            state.Page = _list.PageIndex;
+            state.Query = _search.Text;
+            state.View = _view;
+            state.FilterKind = _filterKind;
+            state.FilterId = _filterId;
+            _stateTimer.Stop();
+            _stateTimer.Start();
             var index = _index.Index;
             var updated = index.GeneratedAt;
             DateTime date;
@@ -406,10 +441,14 @@ namespace BookmarkWall.Host
                 }
                 _filterBox.Items.Clear();
                 foreach (var option in options) _filterBox.Items.Add(option);
-                var selected = previous == null ? 0 : Math.Max(0, options.FindIndex(o => o.Kind == previous.Kind && o.Id == previous.Id));
+                var kind = previous?.Kind ?? _filterKind;
+                var id = previous != null ? previous.Id : _filterId;
+                var selected = Math.Max(0, options.FindIndex(o => o.Kind == kind && o.Id == id));
                 if (selected >= _filterBox.Items.Count) selected = 0;
                 _filterBox.SelectedIndex = selected;
-                _changing = false;
+                _filterKind = options[selected].Kind;
+                _filterId = options[selected].Id;
+                _includeHidden = _filterKind == "hidden";
             }
             finally
             {
@@ -422,7 +461,7 @@ namespace BookmarkWall.Host
             if (!_expanded) return;
             var width = ClientSize.Width;
             var height = ClientSize.Height;
-            var y = 48;
+            var y = 72;
             _search.SetBounds(12, y, width - 24, 26);
             y += 32;
             _viewBox.SetBounds(12, y, 100, 25);
@@ -430,11 +469,12 @@ namespace BookmarkWall.Host
             y += 31;
             _list.SetBounds(0, y, width, Math.Max(40, height - y - 28));
             _status.SetBounds(12, height - 26, width - 24, 20);
-            var buttonX = width - 118;
-            _collapseButton.SetBounds(buttonX, 8, 24, 24);
-            _pinButton.SetBounds(buttonX + 26, 8, 24, 24);
-            _mainButton.SetBounds(buttonX + 52, 8, 24, 24);
-            _closeButton.SetBounds(buttonX + 78, 8, 24, 24);
+            var buttonX = width - 153;
+            _settingsButton.SetBounds(buttonX, 9, 26, 26);
+            _pinButton.SetBounds(buttonX + 28, 9, 26, 26);
+            _mainButton.SetBounds(buttonX + 56, 9, 26, 26);
+            _collapseButton.SetBounds(buttonX + 84, 9, 26, 26);
+            _closeButton.SetBounds(buttonX + 112, 9, 26, 26);
         }
 
         protected override void OnResize(EventArgs e)
@@ -495,7 +535,9 @@ namespace BookmarkWall.Host
             using (var brush = new SolidBrush(palette.Text))
             using (var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             {
-                g.DrawString("书签墙", _titleFont, brush, new RectangleF(28, 8, 150, 28), format);
+                g.DrawString("书签小组件", _titleFont, brush, new RectangleF(28, 8, Width - 189, 28), format);
+                using (var label = new SolidBrush(palette.TextSoft))
+                    g.DrawString("搜索书签", _smallFont, label, new RectangleF(12, 51, 145, 17), format);
             }
             using (var pen = new Pen(Color.FromArgb(64, palette.Border), 1))
             {
@@ -605,6 +647,7 @@ namespace BookmarkWall.Host
             Capture = false;
             if (_dragMoved)
             {
+                Bounds = WidgetPlacement.Snap(Bounds);
                 SaveBounds();
             }
             else if (!_expanded)
@@ -667,18 +710,22 @@ namespace BookmarkWall.Host
             RefreshData();
         }
 
-        private void OnOpenRequested(WidgetIndexItem item)
+        internal void OnOpenRequested(WidgetIndexItem item)
         {
-            if (item == null) return;
+            if (item == null || !_actions.OpenBookmark(item.Url)) return;
             _commands.Enqueue(item, "opened");
-            NativeMethods.OpenUrl(item.Url);
-            RefreshData();
+            if (_actions.CollapseWidget != null) _actions.CollapseWidget();
+            else SetDisplay(false, true);
         }
 
         private void OnPinRequested(WidgetIndexItem item)
         {
             if (item == null) return;
-            _commands.Enqueue(item, item.Pinned ? "unpin" : "pin");
+            if (_commands.Enqueue(item, item.Pinned ? "unpin" : "pin") == null)
+            {
+                MessageBox.Show("无法保存操作，请检查磁盘空间和数据目录权限。", "书签墙");
+                return;
+            }
             item.Pinned = !item.Pinned;
             RefreshData();
         }
@@ -686,7 +733,11 @@ namespace BookmarkWall.Host
         private void OnHideRequested(WidgetIndexItem item)
         {
             if (item == null) return;
-            _commands.Enqueue(item, item.Hidden ? "unhide" : "hide");
+            if (_commands.Enqueue(item, item.Hidden ? "unhide" : "hide") == null)
+            {
+                MessageBox.Show("无法保存操作，请检查磁盘空间和数据目录权限。", "书签墙");
+                return;
+            }
             item.Hidden = !item.Hidden;
             RefreshData();
         }
@@ -702,7 +753,7 @@ namespace BookmarkWall.Host
             {
                 if (_actions.OpenMain != null) _actions.OpenMain();
             });
-            menu.Show(_list, location);
+            ShowTrackedMenu(menu, _list, location);
         }
 
         private void ShowContextMenu(Point location)
@@ -719,7 +770,18 @@ namespace BookmarkWall.Host
             menu.Items.Add("刷新索引", null, (_, __) => { if (_actions.RefreshIndex != null) _actions.RefreshIndex(); });
             menu.Items.Add("隐藏小组件", null, (_, __) => { if (_actions.HideWidget != null) _actions.HideWidget(); });
             menu.Items.Add("退出书签墙", null, (_, __) => { if (_actions.ExitHost != null) _actions.ExitHost(); });
-            menu.Show(this, location);
+            ShowTrackedMenu(menu, this, location);
+        }
+
+        private void ShowTrackedMenu(ContextMenuStrip menu, Control owner, Point location)
+        {
+            _activeMenu = menu;
+            menu.Closed += (_, __) =>
+            {
+                if (_activeMenu == menu) _activeMenu = null;
+                menu.Dispose();
+            };
+            menu.Show(owner, location);
         }
 
         private Button MakeHeaderButton(string text, string tooltip, EventHandler onClick)

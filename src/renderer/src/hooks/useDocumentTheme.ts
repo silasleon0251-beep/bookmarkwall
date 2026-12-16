@@ -6,6 +6,7 @@ export function applyDocumentTheme(settings: SettingsView['settings'] | null): v
   const media = window.matchMedia('(prefers-color-scheme: dark)')
   const dark = settings.theme === 'dark' || (settings.theme === 'system' && media.matches)
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  document.documentElement.dataset.accent = settings.accentColor
 }
 
 export function useDocumentTheme(settings: SettingsView['settings'] | null): void {

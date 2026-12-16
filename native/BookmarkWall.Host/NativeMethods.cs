@@ -130,23 +130,23 @@ namespace BookmarkWall.Host
             SendMessage(handle, WM_NCLBUTTONDOWN, new IntPtr(HTCAPTION), IntPtr.Zero);
         }
 
-        public static void OpenUrl(string url)
+        public static bool OpenUrl(string url)
         {
-            if (string.IsNullOrWhiteSpace(url)) return;
+            if (string.IsNullOrWhiteSpace(url)) return false;
             if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                 !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
                 !url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) &&
                 !url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                return false;
             }
             try
             {
-                ShellExecute(IntPtr.Zero, "open", url, null, null, 1);
+                return ShellExecute(IntPtr.Zero, "open", url, null, null, 1).ToInt64() > 32;
             }
             catch
             {
-                /* ignore */
+                return false;
             }
         }
     }

@@ -1,6 +1,7 @@
 export type ThemeMode = 'system' | 'dark' | 'light'
 export type Density = 'comfortable' | 'compact'
-export type CardSize = 'large' | 'medium' | 'small'
+export type CardSize = 'large' | 'medium' | 'small' | 'list'
+export type AccentColor = 'green' | 'blue' | 'purple' | 'warm'
 export type WidgetTheme = 'system' | 'dark' | 'light' | 'warm' | 'cool' | 'paper'
 export type WidgetIconSize = 'small' | 'medium' | 'large'
 export type Scheme = 'http' | 'https' | 'file' | 'mailto' | 'other'
@@ -222,6 +223,7 @@ export interface AiSettings {
 export interface AppSettings {
   version: number
   theme: ThemeMode
+  accentColor: AccentColor
   density: Density
   uiScale: number
   iconScale: number

@@ -6,6 +6,7 @@ describe('settings normalization', () => {
   it('falls back to defaults for missing or invalid values', () => {
     const settings = normalizeSettings({ theme: 'neon', preview: { ttlDays: -5 }, system: { hotkey: '' } })
     expect(settings.theme).toBe(DEFAULT_SETTINGS.theme)
+    expect(settings.accentColor).toBe(DEFAULT_SETTINGS.accentColor)
     expect(settings.preview.ttlDays).toBe(1)
     expect(settings.system.hotkey).toBe(DEFAULT_SETTINGS.system.hotkey)
     expect(settings.system.quickHotkey).toBe('Control+Alt+K')
@@ -45,11 +46,15 @@ describe('settings normalization', () => {
     const settings = normalizeSettings({
       theme: 'light',
       density: 'compact',
+      accentColor: 'warm',
+      cardSize: 'list',
       sources: { overrides: { 'edge:Default': false, bad: 'yes' } },
       ai: { preset: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen', taxonomy: ['A', 'B'] }
     })
     expect(settings.theme).toBe('light')
     expect(settings.density).toBe('compact')
+    expect(settings.accentColor).toBe('warm')
+    expect(settings.cardSize).toBe('list')
     expect(settings.sources.overrides).toEqual({ 'edge:Default': false })
     expect(settings.ai.preset).toBe('ollama')
     expect(settings.ai.taxonomy).toEqual(['A', 'B'])

@@ -41,12 +41,17 @@ namespace BookmarkWall.Host
             var fromEnv = Environment.GetEnvironmentVariable("BOOKMARKWALL_ELECTRON_EXE");
             if (!string.IsNullOrWhiteSpace(fromEnv) && File.Exists(fromEnv)) return fromEnv;
 
+            // Portable launchers extract their binaries to a temporary directory.
+            // Reopen through the original package so the host stays on the same version.
+            var portable = Environment.GetEnvironmentVariable("PORTABLE_EXECUTABLE_FILE");
+            if (!string.IsNullOrWhiteSpace(portable) && File.Exists(portable)) return portable;
+
             var candidates = new List<string>
             {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "bookmarkwall", "书签墙.exe"),
                 Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "书签墙.exe"),
                 Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "书签墙.exe"),
-                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "书签墙.exe")
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "书签墙.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "bookmarkwall", "书签墙.exe")
             };
             foreach (var candidate in candidates)
             {

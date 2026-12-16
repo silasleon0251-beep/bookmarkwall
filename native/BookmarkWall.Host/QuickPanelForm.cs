@@ -111,8 +111,7 @@ namespace BookmarkWall.Host
 
         public void RefreshResults()
         {
-            var items = _index.Query("recent", "all", null, _search.Text, false);
-            _commands.ApplyTo(items);
+            var items = _index.Query("recent", "all", null, _search.Text, false, _commands);
             _list.SetItems(items);
             _hint.Text = items.Count + " 个结果    ·    ↑↓ 选择    Enter 打开    Esc 关闭";
             LayoutChildren();

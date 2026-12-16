@@ -14,8 +14,9 @@ namespace BookmarkWall.Host
         public WidgetStateStore(HostPaths paths)
         {
             _paths = paths;
-            HasState = System.IO.File.Exists(paths.WidgetStateFile);
-            State = JsonFile.Read<WidgetState>(paths.WidgetStateFile) ?? new WidgetState();
+            var stored = JsonFile.Read<WidgetState>(paths.WidgetStateFile);
+            HasState = stored != null;
+            State = stored ?? new WidgetState();
             State.Expanded = State.Expanded ?? DefaultExpanded();
             State.Collapsed = State.Collapsed ?? DefaultCollapsed(State.CollapsedStyle);
             if (State.Display != "collapsed") State.Display = "expanded";
@@ -37,7 +38,10 @@ namespace BookmarkWall.Host
         public void SetStyle(string style)
         {
             State.CollapsedStyle = style == "icon" ? "icon" : "capsule";
-            State.Collapsed = DefaultCollapsed(State.CollapsedStyle);
+            var next = DefaultCollapsed(State.CollapsedStyle);
+            next.X = State.Collapsed.X;
+            next.Y = State.Collapsed.Y;
+            State.Collapsed = next;
             ClampAll();
             Save();
         }

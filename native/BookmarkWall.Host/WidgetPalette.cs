@@ -26,16 +26,16 @@ namespace BookmarkWall.Host
             {
                 case "light":
                     p.Light = true;
-                    p.Background = Color.FromArgb(244, 247, 252);
-                    p.Background2 = Color.FromArgb(232, 239, 249);
-                    p.Text = Color.FromArgb(31, 43, 63);
+                    p.Background = Color.FromArgb(246, 247, 243);
+                    p.Background2 = Color.FromArgb(233, 241, 235);
+                    p.Text = Color.FromArgb(32, 45, 38);
                     p.TextSoft = Color.FromArgb(63, 78, 102);
                     p.Muted = Color.FromArgb(113, 128, 151);
-                    p.Border = Color.FromArgb(206, 216, 231);
-                    p.Hover = Color.FromArgb(223, 233, 247);
+                    p.Border = Color.FromArgb(208, 222, 212);
+                    p.Hover = Color.FromArgb(225, 238, 228);
                     p.Tile = Color.FromArgb(255, 255, 255);
-                    p.Accent = Color.FromArgb(57, 120, 226);
-                    p.Accent2 = Color.FromArgb(124, 88, 224);
+                    p.Accent = Color.FromArgb(40, 89, 67);
+                    p.Accent2 = Color.FromArgb(74, 118, 91);
                     break;
                 case "warm":
                     p.Background = Color.FromArgb(32, 24, 22);
@@ -75,16 +75,16 @@ namespace BookmarkWall.Host
                     p.Accent2 = Color.FromArgb(119, 132, 80);
                     break;
                 default:
-                    p.Background = Color.FromArgb(16, 23, 36);
-                    p.Background2 = Color.FromArgb(24, 35, 55);
-                    p.Text = Color.FromArgb(226, 235, 249);
+                    p.Background = Color.FromArgb(23, 28, 25);
+                    p.Background2 = Color.FromArgb(37, 49, 42);
+                    p.Text = Color.FromArgb(237, 243, 237);
                     p.TextSoft = Color.FromArgb(198, 212, 233);
                     p.Muted = Color.FromArgb(132, 150, 177);
-                    p.Border = Color.FromArgb(48, 64, 88);
-                    p.Hover = Color.FromArgb(32, 49, 76);
-                    p.Tile = Color.FromArgb(33, 48, 72);
-                    p.Accent = Color.FromArgb(106, 168, 255);
-                    p.Accent2 = Color.FromArgb(181, 123, 255);
+                    p.Border = Color.FromArgb(53, 69, 60);
+                    p.Hover = Color.FromArgb(40, 57, 47);
+                    p.Tile = Color.FromArgb(35, 46, 40);
+                    p.Accent = Color.FromArgb(169, 215, 186);
+                    p.Accent2 = Color.FromArgb(106, 181, 142);
                     break;
             }
             return p;

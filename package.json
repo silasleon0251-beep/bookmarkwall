@@ -1,6 +1,6 @@
 {
   "name": "bookmarkwall",
-  "version": "0.4.0",
+  "version": "0.5.3",
   "private": true,
   "description": "书签墙 — 本地多浏览器书签可视化桌面应用",
   "main": "./out/main/index.js",
@@ -13,7 +13,7 @@
     "build": "npm run typecheck && electron-vite build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "npm run build && playwright test",
+    "test:e2e": "npm run build && npm run host:build && playwright test",
     "host:build": "dotnet publish native/BookmarkWall.Host/BookmarkWall.Host.csproj -c Release -o native/dist",
     "host:test": "dotnet test native/BookmarkWall.Host.Tests/BookmarkWall.Host.Tests.csproj -c Release",
     "verify:readonly": "node scripts/verify-readonly.mjs",

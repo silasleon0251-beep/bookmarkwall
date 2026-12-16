@@ -2,10 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { app, dialog, Menu, protocol, type BrowserWindow, type WebContents } from 'electron'
-import type { HealthInfo, HotkeyId, HotkeyState, Snapshot, WidgetCommand } from '@shared/types'
+import type { HotkeyId, HotkeyState, Snapshot, WidgetCommand } from '@shared/types'
 import type { WidgetToggleResult } from '@shared/api'
 import { APP_INTERNAL_NAME } from '@shared/defaults'
-import { importedStoreSchema, localStoreSchema, normalizeHealth } from '@shared/schema'
+import { librarySchema, localStoreSchema } from '@shared/schema'
 import { resolveAppPaths, ensureAppPaths, type AppPaths } from './paths'
 import { initLogger, logError, logInfo, logWarn } from './logger'
 import { SettingsStore } from './store/settings'
@@ -144,8 +144,6 @@ function flushStores(): void {
   try {
     library?.flush()
     health?.flush()
-    imported?.flush()
-    local?.save()
   } catch {
     /* ignore */
   }
@@ -206,7 +204,10 @@ function ensureQuickWindow(): BrowserWindow {
 }
 
 function showQuickWindow(): void {
-  if (hostManaged) return
+  if (hostManaged) {
+    if (!hostIpc?.send({ type: 'open-quick' })) throw new Error('后台尚未连接，请稍后再试。')
+    return
+  }
   const window = ensureQuickWindow()
   positionQuickWindow(window)
   window.show()
@@ -268,6 +269,11 @@ function hideWidgetWindow(persist = true): WidgetToggleResult {
 }
 
 function toggleWidgetWindow(): WidgetToggleResult {
+  if (hostManaged) {
+    if (!hostIpc?.send({ type: 'toggle-widget' })) throw new Error('后台尚未连接，请稍后再试。')
+    const enabled = !settings.get().widget.enabled
+    return { visible: enabled, enabled }
+  }
   if (widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()) {
     return hideWidgetWindow()
   }
@@ -283,13 +289,16 @@ function setWidgetAlwaysOnTop(value: boolean): WidgetToggleResult {
   return { visible: Boolean(widgetWindow?.isVisible()), enabled: settings.get().widget.enabled }
 }
 
-function applyHotkeys(): Record<HotkeyId, HotkeyState> {
+async function applyHotkeys(): Promise<Record<HotkeyId, HotkeyState>> {
   if (hostManaged) {
-    return {
-      main: { hotkey: settings.get().system.hotkey, registered: true, message: '由原生宿主管理' },
-      quick: { hotkey: settings.get().system.quickHotkey, registered: true, message: '由原生宿主管理' },
-      widget: { hotkey: settings.get().system.widgetHotkey, registered: true, message: '由原生宿主管理' }
+    const { hotkey, quickHotkey, widgetHotkey } = settings.get().system
+    const actual = await hostIpc?.reloadSettings()
+    const state = (id: HotkeyId, key: string): HotkeyState => {
+      const result = actual?.[id]
+      return result?.hotkey === key && typeof result.registered === 'boolean'
+        ? result : { hotkey: key, registered: false, message: '尚未收到后台确认，请重新应用快捷键' }
     }
+    return { main: state('main', hotkey), quick: state('quick', quickHotkey), widget: state('widget', widgetHotkey) }
   }
   const system = settings.get().system
   const result: Record<HotkeyId, HotkeyState> = {
@@ -349,95 +358,53 @@ function resolveHostKey(command: WidgetCommand): string | null {
 }
 
 function applyHostCommand(command: WidgetCommand): void {
-  if (!command || !command.id) return
-  const key = resolveHostKey(command)
-  if (!key) {
-    hostIpc?.ack([command.id])
-    return
-  }
-  const current = library.get(key)
+  if (!command?.id) return
   try {
-    if (command.type === 'opened') {
-      library.update(key, {
-        openCount: current.openCount + 1,
-        lastOpenedAt: new Date().toISOString()
-      })
-    } else if (command.type === 'pin') {
-      const before = library.captureUndo()
-      library.update(key, { pinned: true })
-      undo.push({
-        label: '小组件置顶',
-        undo: () => {
-          library.restoreUndo(before)
-          refreshSnapshot(true)
-        }
-      })
-    } else if (command.type === 'unpin') {
-      const before = library.captureUndo()
-      library.update(key, { pinned: false })
-      undo.push({
-        label: '小组件取消置顶',
-        undo: () => {
-          library.restoreUndo(before)
-          refreshSnapshot(true)
-        }
-      })
-    } else if (command.type === 'hide') {
-      const before = library.captureUndo()
-      library.update(key, { hidden: true })
-      undo.push({
-        label: '小组件隐藏',
-        undo: () => {
-          library.restoreUndo(before)
-          refreshSnapshot(true)
-        }
-      })
-    } else if (command.type === 'unhide') {
-      const before = library.captureUndo()
-      library.update(key, { hidden: false })
-      undo.push({
-        label: '小组件取消隐藏',
-        undo: () => {
-          library.restoreUndo(before)
-          refreshSnapshot(true)
-        }
-      })
+    if (!library.data.widgetReceipts.includes(command.id)) {
+      const key = resolveHostKey(command)
+      if (!key) return // The source may be temporarily unavailable.
+      const before = command.type === 'opened' ? null : library.captureUndo()
+      library.commitWidgetCommand(key, command)
+      if (before) {
+        const labels = { pin: '置顶', unpin: '取消置顶', hide: '隐藏', unhide: '取消隐藏', opened: '打开' }
+        undo.push({
+          label: '小组件' + labels[command.type],
+          undo: () => {
+            library.restoreUndo(before)
+            refreshSnapshot(true)
+          }
+        })
+      }
+      refreshSnapshot(true)
     }
-    refreshSnapshot(true)
-  } catch (error) {
-    logWarn('host command failed', { error: String(error) })
-  } finally {
     hostIpc?.ack([command.id])
+  } catch (error) {
+    logWarn('widget action pending retry', { error: String(error) })
   }
 }
 
-function restoreFromLatestBackup(): boolean {
+function recoverDamagedStores(): void {
+  let needLibrary = library.corrupt
+  let needLocal = local.corrupt
+  if (!needLibrary && !needLocal) return
   for (const info of listBackups(paths.backupDir)) {
     const bundle = readBackup(paths.backupDir, info.id)
-    if (!bundle?.library) continue
-    try {
+    if (!bundle || ![1, 2, 3].includes(bundle.version)) continue
+    if (needLibrary && librarySchema.safeParse(bundle.library).success) {
       library.replaceAll(normalizeLibrary(bundle.library))
-      const importedParsed = importedStoreSchema.safeParse(bundle.imported)
-      if (importedParsed.success) imported.replaceAll(importedParsed.data.items)
-      const localParsed = localStoreSchema.safeParse(bundle.local)
-      if (localParsed.success) local.replaceAll(localParsed.data.items)
-      const healthItems: Record<string, HealthInfo> = {}
-      const rawHealth = bundle.health as { items?: Record<string, unknown> } | undefined
-      if (rawHealth?.items) {
-        for (const [key, value] of Object.entries(rawHealth.items)) {
-          const normalized = normalizeHealth(value)
-          if (normalized) healthItems[key] = normalized
-        }
-      }
-      health.replaceAll(healthItems)
-      logWarn('library recovered from backup', { id: info.id })
-      return true
-    } catch (error) {
-      logWarn('backup restore attempt failed', { id: info.id, error: String(error) })
+      library.warning = '整理信息损坏，已从备份单独恢复，原文件已保留。'
+      needLibrary = false
     }
+    if (needLocal) {
+      const result = localStoreSchema.safeParse(bundle.local)
+      if (result.success) {
+        local.replaceAll(result.data.items)
+        local.warning = '本地书签损坏，已从备份单独恢复，原文件已保留。'
+        needLocal = false
+      }
+    }
+    if (!needLibrary && !needLocal) break
   }
-  logError('no usable backup found for corrupt library')
-  return false
 }
 
 async function initialize(): Promise<void> {
@@ -455,6 +422,14 @@ async function initialize(): Promise<void> {
   settings = new SettingsStore(paths.settingsFile)
   library = new LibraryStore(paths.libraryFile)
   library.load()
+  library.onSaveState = (failed) => {
+    if (!snapshot) return
+    const warning = '整理信息尚未保存，正在重试。请检查磁盘空间和数据目录权限。'
+    library.warning = failed ? warning : ''
+    snapshot.warnings = snapshot.warnings.filter(item => item !== warning)
+    if (failed) snapshot.warnings.unshift(warning)
+    broadcast('bookmarks:changed', snapshot)
+  }
   health = new HealthStore(paths.healthFile)
   health.load()
   imported = new ImportedStore(paths.importedFile)
@@ -463,9 +438,7 @@ async function initialize(): Promise<void> {
   local.load()
   undo = new UndoStack()
 
-  if (library.corrupt) {
-    restoreFromLatestBackup()
-  }
+  recoverDamagedStores()
 
   builder = new SnapshotBuilder({ paths, settings, library, health, imported, local })
 
@@ -522,7 +495,15 @@ async function initialize(): Promise<void> {
     refresh: () => refreshSnapshot(true)
   }
   transfer = new TransferService(transferDeps)
-  ensureDailyBackup(transferDeps)
+  try {
+    if (!library.corrupt && !local.corrupt && !imported.warning && !local.warning) {
+      ensureDailyBackup(transferDeps)
+    }
+  } catch {
+    logWarn('daily backup failed')
+    library.warning += ' 每日备份失败，请检查磁盘空间和数据目录权限。'
+    snapshot.warnings.unshift('每日备份失败，请检查磁盘空间和数据目录权限。')
+  }
 
   hotkeys = new HotkeyManager()
 
@@ -631,8 +612,17 @@ async function initialize(): Promise<void> {
           /* ignore */
         }
       },
-      onCommand: (command) => applyHostCommand(command),
-      onQuit: () => quitApp()
+      onCommand: applyHostCommand,
+      onDelivered: (ids) => {
+        // Release receipts only after the host has persisted removal from its queue.
+        const done = new Set(ids)
+        library.data.widgetReceipts = library.data.widgetReceipts.filter(id => !done.has(id))
+      },
+      onQuit: () => quitApp(),
+      onWidgetSettingsUpdated: () => {
+        settings.syncWidgetWindowSettings()
+        broadcastSettings()
+      }
     })
     hostIpc.connect()
   }
@@ -683,8 +673,9 @@ if (delegated) {
 } else if (!gotLock) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, args) => {
     showMainWindow(mainWindow)
+    if (args.includes('--open-settings')) broadcast('ui:open-settings', {})
   })
 
   app.on('window-all-closed', () => {

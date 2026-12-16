@@ -1,8 +1,7 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
-import type { Collection, LocalFolder, LocalItemMeta, Page, SavedView, ViewState } from '@shared/types'
+import type { WidgetCommand, Collection, LocalFolder, LocalItemMeta, Page, SavedView, ViewState } from '@shared/types'
 import { librarySchema, normalizeLocalMeta, savedViewStateSchema } from '@shared/schema'
-import { readJsonUnknown, statSafe, writeJsonAtomic } from './atomic'
+import { preserveOriginal, readJsonUnknown, statSafe, writeJsonAtomic } from './atomic'
 
 export interface LibraryUndoSnapshot {
   items: Record<string, LocalItemMeta>
@@ -17,6 +16,7 @@ export interface LibraryUndoSnapshot {
 
 export interface LibraryData {
   version: 3
+  widgetReceipts: string[]
   updatedAt: string
   items: Record<string, LocalItemMeta>
   orders: Record<string, string[]>
@@ -32,6 +32,7 @@ export interface LibraryData {
 function emptyLibrary(): LibraryData {
   return {
     version: 3,
+    widgetReceipts: [],
     updatedAt: new Date().toISOString(),
     items: {},
     orders: {},
@@ -215,6 +216,7 @@ export function normalizeLibrary(raw: unknown): LibraryData {
   }
   return {
     version: 3,
+    widgetReceipts: parsed.data.widgetReceipts,
     updatedAt: typeof parsed.data.updatedAt === 'string' ? parsed.data.updatedAt : new Date().toISOString(),
     items,
     orders,
@@ -231,12 +233,20 @@ export function normalizeLibrary(raw: unknown): LibraryData {
 export class LibraryStore {
   data: LibraryData = emptyLibrary()
   corrupt = false
+  warning = ''
   private timer: NodeJS.Timeout | null = null
   private dirty = false
+  private saveFailed = false
+  onSaveState?: (failed: boolean) => void
 
   constructor(private file: string) {}
 
   load(): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.markSaved()
+    this.corrupt = false
+    this.warning = ''
     const exists = statSafe(this.file) != null
     if (!exists) {
       this.data = emptyLibrary()
@@ -245,19 +255,12 @@ export class LibraryStore {
     const raw = readJsonUnknown(this.file)
     if (raw == null || !librarySchema.safeParse(raw).success) {
       this.corrupt = true
-      this.quarantineCorruptFile()
+      preserveOriginal(this.file)
+      this.warning = '整理信息损坏，已保留原文件，未找到有效备份。'
       this.data = emptyLibrary()
       return
     }
     this.data = normalizeLibrary(raw)
-  }
-
-  private quarantineCorruptFile(): void {
-    try {
-      fs.renameSync(this.file, `${this.file}.corrupt-${Date.now()}`)
-    } catch {
-      /* ignore */
-    }
   }
 
   getAll(): Record<string, LocalItemMeta> {
@@ -281,6 +284,40 @@ export class LibraryStore {
     }
     this.touch()
     return next
+  }
+
+  // Commit the action and its receipt in one rename. Failed writes leave both unchanged.
+  commitWidgetCommand(key: string, command: WidgetCommand): boolean {
+    if (this.data.widgetReceipts.includes(command.id)) return false
+    const current = this.get(key)
+    const next = { ...current }
+    switch (command.type) {
+      case 'opened':
+        next.openCount++
+        if (!current.lastOpenedAt || Date.parse(command.createdAt) > Date.parse(current.lastOpenedAt)) {
+          next.lastOpenedAt = command.createdAt
+        }
+        break
+      case 'pin':
+      case 'unpin':
+        next.pinned = command.type === 'pin'
+        break
+      case 'hide':
+      case 'unhide':
+        next.hidden = command.type === 'hide'
+        break
+      default:
+        throw new Error('未知小组件操作')
+    }
+    const data = {
+      ...this.data, updatedAt: new Date().toISOString(),
+      items: { ...this.data.items, [key]: next },
+      widgetReceipts: [...this.data.widgetReceipts, command.id]
+    }
+    writeJsonAtomic(this.file, data)
+    this.data = data
+    this.markSaved()
+    return true
   }
 
   bulkUpdate(keys: string[], patch: Partial<LocalItemMeta>): void {
@@ -686,9 +723,10 @@ export class LibraryStore {
   }
 
   replaceAll(data: LibraryData): void {
-    this.data = normalizeLibrary(data)
-    this.dirty = true
-    this.flush()
+    const next = normalizeLibrary(data)
+    writeJsonAtomic(this.file, next)
+    this.data = next
+    this.markSaved()
   }
 
   private touch(): void {
@@ -701,18 +739,31 @@ export class LibraryStore {
     }, 150)
   }
 
+  private markSaved(): void {
+    this.dirty = false
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    if (this.saveFailed) {
+      this.saveFailed = false
+      this.onSaveState?.(false)
+    }
+  }
+
   flush(): void {
     if (!this.dirty) return
-    this.dirty = false
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
     try {
       writeJsonAtomic(this.file, this.data)
     } catch {
-      this.dirty = true
+      if (this.timer) clearTimeout(this.timer)
+      this.timer = setTimeout(() => this.flush(), 5000)
+      this.timer.unref()
+      if (!this.saveFailed) {
+        this.saveFailed = true
+        this.onSaveState?.(true)
+      }
+      return
     }
+    this.markSaved()
   }
 
   parseItem(raw: unknown): LocalItemMeta {

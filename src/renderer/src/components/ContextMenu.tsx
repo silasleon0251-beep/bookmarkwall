@@ -42,10 +42,16 @@ function MenuList({
             <button
               type="button"
               role="menuitem"
+              aria-haspopup={hasSubmenu ? 'menu' : undefined}
+              aria-expanded={hasSubmenu ? active === index : undefined}
               disabled={item.disabled}
               className={`context-menu-item ${item.danger ? 'danger' : ''} ${hasSubmenu ? 'has-submenu' : ''}`}
               onClick={() => {
-                if (item.disabled || hasSubmenu) return
+                if (item.disabled) return
+                if (hasSubmenu) {
+                  setActive(index)
+                  return
+                }
                 item.onClick?.()
                 onClose()
               }}
@@ -74,8 +80,8 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps):
     const element = ref.current
     if (!element) return
     const rect = element.getBoundingClientRect()
-    const left = Math.min(x, window.innerWidth - rect.width - 8)
-    const top = Math.min(y, window.innerHeight - rect.height - 8)
+    const left = Math.min(x || (document.activeElement?.getBoundingClientRect().left ?? 8), window.innerWidth - rect.width - 8)
+    const top = Math.min(y || (document.activeElement?.getBoundingClientRect().bottom ?? 8), window.innerHeight - rect.height - 8)
     setPosition({ x: Math.max(8, left), y: Math.max(8, top) })
   }, [x, y, items])
 

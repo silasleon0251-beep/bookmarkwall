@@ -22,6 +22,7 @@ interface CardGridProps {
   density: Density
   dragEnabled: boolean
   hoverPreview: boolean
+  showPinnedGroup: boolean
   offline: boolean
   selectedKeys: Set<string>
   selectionMode: boolean
@@ -50,6 +51,7 @@ export default function CardGrid({
   density,
   dragEnabled,
   hoverPreview,
+  showPinnedGroup,
   offline,
   selectedKeys,
   selectionMode,
@@ -77,7 +79,8 @@ export default function CardGrid({
     const key = card.dataset.cardKey ?? ''
     const index = keyList.indexOf(key)
     if (index < 0) return
-    const columns = Math.max(1, Math.floor((gridRef.current?.clientWidth ?? 1200) / 250))
+    const grid = card.closest('.card-grid')
+    const columns = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1
     let next = -1
     switch (event.key) {
       case 'ArrowRight':
@@ -186,7 +189,20 @@ export default function CardGrid({
             </section>
           ))
         ) : (
-          renderGrid(items)
+          showPinnedGroup && items.some((item) => item.local.pinned) ? (
+            <>
+              <section className="card-group">
+                <header className="group-header"><h2>置顶</h2></header>
+                {renderGrid(items.filter((item) => item.local.pinned))}
+              </section>
+              {items.some((item) => !item.local.pinned) && (
+                <section className="card-group">
+                  <header className="group-header"><h2>书签库</h2></header>
+                  {renderGrid(items.filter((item) => !item.local.pinned))}
+                </section>
+              )}
+            </>
+          ) : renderGrid(items)
         )}
       </SortableContext>
     </div>

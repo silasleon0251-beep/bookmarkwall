@@ -118,11 +118,12 @@ namespace BookmarkWall.Host
             }
         }
 
-        public List<WidgetIndexItem> Query(string view, string filterKind, string filterId, string query, bool includeHidden)
+        public List<WidgetIndexItem> Query(string view, string filterKind, string filterId, string query, bool includeHidden, CommandQueue pending = null)
         {
             WidgetIndex index;
             lock (_gate) index = _index;
-            IEnumerable<WidgetIndexItem> source = index.Items ?? new List<WidgetIndexItem>();
+            var items = index.Items ?? new List<WidgetIndexItem>();
+            IEnumerable<WidgetIndexItem> source = pending == null ? items : pending.Preview(items);
             if (!includeHidden) source = source.Where(i => !i.Hidden);
             if (string.Equals(filterKind, "tag", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(filterId))
             {

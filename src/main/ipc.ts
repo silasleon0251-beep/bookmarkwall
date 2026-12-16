@@ -56,7 +56,7 @@ export interface IpcContext {
   refresh: () => Snapshot
   broadcast: (channel: string, payload: unknown) => void
   broadcastSettings: () => void
-  applyHotkeys: () => Record<HotkeyId, HotkeyState>
+  applyHotkeys: () => Promise<Record<HotkeyId, HotkeyState>>
   syncWidgetFromSettings: () => void
   applyLoginItem: () => void
   openQuick: () => void
@@ -214,14 +214,14 @@ function openDialogOptions(): Electron.OpenDialogOptions {
 export function registerIpc(ctx: IpcContext): void {
   register(ctx, 'settings:get', () => ctx.settings.view())
 
-  register(ctx, 'settings:set', (event, patch) => {
+  register(ctx, 'settings:set', async (event, patch) => {
     if (!isRecord(patch)) throw new Error('设置参数无效')
     ctx.settings.set(patch)
     const settings = ctx.settings.get()
     ctx.applyLoginItem()
     ctx.screenshots.setTtlDays(settings.preview.ttlDays)
     ctx.favicons.setTtlDays(settings.preview.ttlDays)
-    const hotkeys = ctx.applyHotkeys()
+    const hotkeys = await ctx.applyHotkeys()
     ctx.syncWidgetFromSettings()
     const main = ctx.getWindow()
     if (main && !main.isDestroyed()) {
@@ -909,10 +909,9 @@ export function registerIpc(ctx: IpcContext): void {
 
   register(ctx, 'transfer:list-backups', () => ctx.transfer.list())
 
-  register(ctx, 'transfer:restore', (event, id) => {
-    const snapshot = ctx.transfer.restore(asString(id, '备份'))
-    ctx.broadcast('bookmarks:changed', snapshot)
-    void event
+  register(ctx, 'transfer:restore', async (_event, id) => {
+    const snapshot = await ctx.transfer.restore(ctx.getWindow(), id === null ? null : asString(id, '备份'))
+    if (snapshot) ctx.undo.clear()
     return snapshot
   })
 

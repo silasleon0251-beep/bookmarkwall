@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 
 export function ensureDir(dir: string): void {
@@ -23,17 +24,25 @@ export function readJsonUnknown(file: string): unknown | null {
   }
 }
 
-export function writeTextAtomic(file: string, text: string): void {
+// Never allow a later save to overwrite malformed data before preserving the original.
+export function preserveOriginal(file: string): void {
+  const source = fs.readFileSync(file)
+  const copy = file + '.corrupt-' + createHash('sha256').update(source).digest('hex').slice(0, 16)
+  if (fs.existsSync(copy) && fs.readFileSync(copy).equals(source)) return
+  writeTextAtomic(copy, source)
+}
+
+export function writeTextAtomic(file: string, text: string | Buffer): void {
   ensureDir(path.dirname(file))
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
-  const fd = fs.openSync(tmp, 'w')
   try {
-    fs.writeFileSync(fd, text, 'utf8')
-    fs.fsyncSync(fd)
-  } finally {
-    fs.closeSync(fd)
-  }
-  try {
+    const fd = fs.openSync(tmp, 'wx')
+    try {
+      fs.writeFileSync(fd, text)
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
     fs.renameSync(tmp, file)
   } catch (error) {
     try {

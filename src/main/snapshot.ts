@@ -108,7 +108,7 @@ export class SnapshotBuilder {
     const folders = buildFolderTree(enabledEntries, enabledSources)
     const stats = computeStats(enabledEntries, items, sources, enabledIds)
 
-    const warnings: string[] = []
+    const warnings = [this.deps.local.warning, this.deps.library.warning, this.deps.imported.warning].filter(Boolean)
     for (const source of sources) {
       if (source.error) warnings.push(`${source.label}：${source.error}`)
       else if (source.enabled && source.warning) warnings.push(`${source.label}：${source.warning}`)

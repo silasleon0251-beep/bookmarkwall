@@ -20,6 +20,9 @@ export class HealthStore {
   constructor(private file: string) {}
 
   load(): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.dirty = false
     if (statSafe(this.file) == null) {
       this.data = emptyHealth()
       return

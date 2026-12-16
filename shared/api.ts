@@ -163,9 +163,9 @@ export interface BookmarkWallApi {
     exportJson(): Promise<IpcResult<ExportResult>>
     exportHtml(): Promise<IpcResult<ExportResult>>
     importHtml(): Promise<IpcResult<ImportResult>>
-    backupNow(): Promise<IpcResult<BackupInfo | null>>
+    backupNow(): Promise<IpcResult<BackupInfo>>
     listBackups(): Promise<IpcResult<BackupInfo[]>>
-    restore(id: string): Promise<IpcResult<Snapshot>>
+    restore(id: string | null): Promise<IpcResult<Snapshot | null>>
     exportBundle?(): Promise<IpcResult<TransferBundle>>
   }
   app: {

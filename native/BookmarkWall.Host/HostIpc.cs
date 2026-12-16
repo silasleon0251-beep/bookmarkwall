@@ -11,7 +11,8 @@ namespace BookmarkWall.Host
 {
     internal sealed class HostIpc : IDisposable
     {
-        public const string PipeName = "BookmarkWall.Host.v1";
+        public static readonly string PipeName = "BookmarkWall.Host.v1" +
+            (Environment.GetEnvironmentVariable("BOOKMARKWALL_TEST_INSTANCE") ?? "");
         private readonly object _gate = new object();
         private Thread _thread;
         private volatile bool _running;
@@ -76,8 +77,11 @@ namespace BookmarkWall.Host
                             {
                                 var message = JObject.Parse(line);
                                 var type = (string)message["type"];
-                                if (type == "main-opened") _mainConnected = true;
-                                else if (type == "main-closed") _mainConnected = false;
+                                lock (_gate)
+                                {
+                                    if (type == "main-opened") _mainConnected = true;
+                                    else if (type == "main-closed") _mainConnected = false;
+                                }
                                 var handler = Message;
                                 if (handler != null) handler(message);
                             }

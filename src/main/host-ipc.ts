@@ -1,5 +1,5 @@
 import net from 'node:net'
-import type { WidgetCommand } from '@shared/types'
+import type { HotkeyId, HotkeyState, WidgetCommand } from '@shared/types'
 import { logWarn } from './logger'
 
 export interface HostIpcCallbacks {
@@ -7,19 +7,27 @@ export interface HostIpcCallbacks {
   onToggleMain: () => void
   onOpenSettings: () => void
   onRefreshIndex: () => void
+  onDelivered: (ids: string[]) => void
   onCommand: (command: WidgetCommand) => void
   onQuit: () => void
+  onWidgetSettingsUpdated: () => void
 }
 
+type Hotkeys = Record<HotkeyId, HotkeyState>
+
 interface HostMessage {
+  requestId?: number
+  hotkeys?: Hotkeys
   type?: string
   command?: WidgetCommand
   ids?: string[]
 }
 
-const PIPE = '\\\\.\\pipe\\BookmarkWall.Host.v1'
+const PIPE = '\\\\.\\pipe\\BookmarkWall.Host.v1' + (process.env.BOOKMARKWALL_TEST_INSTANCE ?? '')
 
 export class HostIpcClient {
+  private sequence = 0
+  private pending = new Map<number, (result?: Hotkeys) => void>()
   private socket: net.Socket | null = null
   private buffer = ''
   private closed = false
@@ -49,6 +57,8 @@ export class HostIpcClient {
       /* host may not be running yet */
     })
     socket.on('close', () => {
+      this.buffer = ''
+      for (const finish of this.pending.values()) finish()
       this.socket = null
       if (this.closed || this.reconnectTimer) return
       this.reconnectTimer = setTimeout(() => {
@@ -67,6 +77,20 @@ export class HostIpcClient {
       logWarn('host ipc send failed', { error: String(error) })
       return false
     }
+  }
+
+  reloadSettings(): Promise<Hotkeys | undefined> {
+    const requestId = ++this.sequence
+    return new Promise(resolve => {
+      const timer = setTimeout(() => finish(), 2500)
+      const finish = (result?: Hotkeys): void => {
+        clearTimeout(timer)
+        this.pending.delete(requestId)
+        resolve(result)
+      }
+      this.pending.set(requestId, finish)
+      if (!this.send({ type: 'settings-changed', requestId })) finish()
+    })
   }
 
   close(): void {
@@ -94,6 +118,15 @@ export class HostIpcClient {
       return
     }
     switch (message.type) {
+      case 'widget-settings-updated':
+        this.callbacks.onWidgetSettingsUpdated()
+        break
+      case 'hotkey-status':
+        if (message.requestId) this.pending.get(message.requestId)?.(message.hotkeys)
+        break
+      case 'commands-removed':
+        if (Array.isArray(message.ids)) this.callbacks.onDelivered(message.ids)
+        break
       case 'open-main':
         this.callbacks.onOpenMain()
         break

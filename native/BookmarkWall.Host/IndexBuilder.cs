@@ -183,7 +183,7 @@ namespace BookmarkWall.Host
             {
                 SchemaVersion = 2,
                 GeneratedAt = DateTime.UtcNow.ToString("o"),
-                AppVersion = "0.4.0-host",
+                AppVersion = "0.5.2-host",
                 Items = merged,
                 LocalFolders = BuildLocalFolders(library),
                 Collections = (library.Collections ?? new List<CollectionFile>())

@@ -45,6 +45,21 @@ describe('library store', () => {
     expect(files.some((name) => name.includes('.corrupt-'))).toBe(true)
   })
 
+  it('retries failed widget writes and deduplicates after restarting before acknowledgment', () => {
+    const file = tempFile()
+    const command = { type: 'opened' as const, id: 'delivery', key: 'a', url: '', createdAt: '2026-12-16T01:00:00Z' }
+    const store = new LibraryStore(file)
+    fs.mkdirSync(file)
+    expect(() => store.commitWidgetCommand('a', command)).toThrow()
+    expect(store.get('a').openCount).toBe(0)
+    fs.rmdirSync(file)
+    expect(store.commitWidgetCommand('a', command)).toBe(true)
+    const restarted = new LibraryStore(file)
+    restarted.load()
+    expect(restarted.commitWidgetCommand('a', command)).toBe(false)
+    expect(restarted.get('a').openCount).toBe(1)
+  })
+
   it('does not write when nothing changed', () => {
     const file = tempFile()
     const store = new LibraryStore(file)

@@ -43,7 +43,7 @@ import CollectionDialog from './components/CollectionDialog'
 import LocalBookmarkModal, { type LocalBookmarkDraft } from './components/LocalBookmarkModal'
 import SaveViewDialog from './components/SaveViewDialog'
 import TagManager from './components/TagManager'
-import { Ellipsis, Plus, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Bookmark, Command, Ellipsis, PanelLeft, PanelsTopLeft, Plus, Search, Settings, X } from 'lucide-react'
 import { copyText, errorText, unwrap } from './lib/api'
 import {
   EMPTY_VIEW,
@@ -64,6 +64,9 @@ import {
 } from './lib/filter'
 import { isEditableTarget } from './lib/format'
 import { useBookmarkSnapshot } from './hooks/useBookmarkSnapshot'
+import { useDocumentTheme } from './hooks/useDocumentTheme'
+import { loadWorkspace, saveWorkspace } from './lib/workspace'
+import { SMART_VIEW_META } from '@shared/defaults'
 
 export default function App(): JSX.Element {
   const {
@@ -75,7 +78,7 @@ export default function App(): JSX.Element {
     setSettings,
     setSnapshot
   } = useBookmarkSnapshot()
-  const [view, setView] = useState<ViewState>(EMPTY_VIEW)
+  const [view, setView] = useState<ViewState>(() => loadWorkspace().view)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
@@ -97,7 +100,7 @@ export default function App(): JSX.Element {
   const [bulkTagKeys, setBulkTagKeys] = useState<string[] | null>(null)
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
   const [saveViewOpen, setSaveViewOpen] = useState(false)
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [sidebarOpen, setDrawerOpen] = useState(() => loadWorkspace().sidebarOpen)
   const [pageDialog, setPageDialog] = useState<{ open: boolean; page: Page | null }>({ open: false, page: null })
   const [folderDialog, setFolderDialog] = useState<{
     mode: 'create' | 'rename'
@@ -108,6 +111,7 @@ export default function App(): JSX.Element {
   const [dragCardKey, setDragCardKey] = useState<string | null>(null)
   const [dragPageId, setDragPageId] = useState<string | null>(null)
   const [drawerAutoOpened, setDrawerAutoOpened] = useState(false)
+  const drawerOpen = sidebarOpen || drawerAutoOpened
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem('bookmarkwall.collapsedGroups')
@@ -246,20 +250,11 @@ export default function App(): JSX.Element {
     }
   }, [notify, setSnapshot])
 
+  useDocumentTheme(settings)
+
   useEffect(() => {
-    if (!settings) return
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const apply = (): void => {
-      const dark = settings.theme === 'dark' || (settings.theme === 'system' && media.matches)
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    }
-    apply()
-    if (settings.theme === 'system') {
-      media.addEventListener('change', apply)
-      return () => media.removeEventListener('change', apply)
-    }
-    return undefined
-  }, [settings])
+    saveWorkspace({ view, sidebarOpen })
+  }, [view, sidebarOpen])
 
   useEffect(() => {
     document.title = snapshot ? `书签墙 · ${snapshot.stats.unique} 条收藏` : '书签墙'
@@ -309,7 +304,18 @@ export default function App(): JSX.Element {
     if (view.localFolderId && !snapshot.localFolders.some((folder) => folder.id === view.localFolderId)) {
       setView((current) => ({ ...current, localFolderId: null }))
     }
-  }, [snapshot, view.pageId, view.localFolderId])
+    if (view.collectionId && !snapshot.collections.some((collection) => collection.id === view.collectionId)) {
+      setView((current) => ({ ...current, collectionId: null }))
+    }
+    if (view.folderKey && !findFolder(snapshot.folders, view.folderKey)) {
+      setView((current) => ({ ...current, folderKey: null }))
+    }
+    if (view.sourceIds.some((id) => !snapshot.sources.some((source) => source.id === id))) {
+      setView((current) => ({
+        ...current, sourceIds: current.sourceIds.filter((id) => snapshot.sources.some((source) => source.id === id))
+      }))
+    }
+  }, [snapshot, view.pageId, view.localFolderId, view.collectionId, view.folderKey, view.sourceIds])
 
   const baseItems = useMemo(() => {
     if (!snapshot) return []
@@ -1422,23 +1428,18 @@ export default function App(): JSX.Element {
       }
       setDragCardKey(id)
       setDragPageId(null)
-      if (!drawerOpen) {
-        setDrawerOpen(true)
-        setDrawerAutoOpened(true)
-      }
+      if (!sidebarOpen) setDrawerAutoOpened(true)
     },
-    [drawerOpen]
+    [sidebarOpen]
   )
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent): void => {
       const activeId = String(event.active.id)
       const overId = event.over ? String(event.over.id) : ''
-      const wasAutoDrawer = drawerAutoOpened
       setDragCardKey(null)
       setDragPageId(null)
       setDrawerAutoOpened(false)
-      if (wasAutoDrawer) setDrawerOpen(false)
       if (!overId) return
 
       if (activeId.startsWith('pagetab:')) {
@@ -1483,7 +1484,6 @@ export default function App(): JSX.Element {
       addToPage,
       applySnapshot,
       assignFolder,
-      drawerAutoOpened,
       handleReorder,
       notify,
       snapshot,
@@ -1496,7 +1496,7 @@ export default function App(): JSX.Element {
       const result = await unwrap(window.api.settings.set(patch))
       setSettings(result.settings)
       for (const [id, state] of Object.entries(result.hotkeys)) {
-        if (!state.registered && state.message) {
+        if (state.hotkey && !state.registered && state.message) {
           notify('warn', `${id === 'main' ? '主窗口' : id === 'quick' ? '快捷面板' : '小组件'}快捷键未生效：${state.message}`)
         }
       }
@@ -1606,10 +1606,25 @@ export default function App(): JSX.Element {
         collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
+        onDragCancel={() => {
+          setDragCardKey(null)
+          setDragPageId(null)
+          setDrawerAutoOpened(false)
+        }}
       >
         <div className="app-shell">
           <header className="topbar">
             <div className="topbar-main">
+              <span className="workspace-brand"><Bookmark size={16} aria-hidden="true" />书签墙</span>
+              <button
+                type="button"
+                className={`topbar-icon ${drawerOpen ? 'on' : ''}`}
+                aria-expanded={drawerOpen}
+                aria-controls="workspace-sidebar"
+                aria-label={drawerOpen ? '收起侧栏' : '展开侧栏'}
+                title="筛选与导航"
+                onClick={() => setDrawerOpen((open) => !open)}
+              ><PanelLeft size={17} /></button>
               <div className="search-box topbar-search">
                 <Search size={17} className="search-icon" />
                 <input
@@ -1640,13 +1655,16 @@ export default function App(): JSX.Element {
               <button type="button" className="topbar-icon" onClick={(event) => openMoreMenu(event)} title="更多">
                 <Ellipsis size={18} />
               </button>
-              <button
-                type="button"
-                className={`topbar-icon ${drawerOpen ? 'on' : ''}`}
-                onClick={() => setDrawerOpen((open) => !open)}
-                title="筛选与导航"
-              >
-                <SlidersHorizontal size={17} />
+              <button type="button" className="topbar-icon" aria-label="快捷搜索" title="快捷搜索"
+                onClick={() => void unwrap(window.api.windows.openQuick()).catch((error) => notify('error', errorText(error)))}>
+                <Command size={17} />
+              </button>
+              <button type="button" className="topbar-icon" aria-label="桌面小组件" title="桌面小组件"
+                onClick={() => void unwrap(window.api.windows.toggleWidget()).catch((error) => notify('error', errorText(error)))}>
+                <PanelsTopLeft size={17} />
+              </button>
+              <button type="button" className="workspace-settings" onClick={() => setSettingsOpen(true)}>
+                <Settings size={16} aria-hidden="true" />设置
               </button>
             </div>
             <PageTabs
@@ -1689,6 +1707,7 @@ export default function App(): JSX.Element {
             </div>
           </header>
 
+          <div className="workspace-body">
           {drawerOpen && (
             <div
               className="filter-drawer-backdrop"
@@ -1696,10 +1715,10 @@ export default function App(): JSX.Element {
                 if (event.target === event.currentTarget) setDrawerOpen(false)
               }}
             >
-              <div className="filter-drawer" role="dialog" aria-label="筛选与导航">
+              <aside id="workspace-sidebar" className="filter-drawer" aria-label="筛选与导航">
                 <div className="filter-drawer-head">
                   <strong>筛选与导航</strong>
-                  <button type="button" className="icon-button" onClick={() => setDrawerOpen(false)}>×</button>
+                  <button type="button" className="icon-button" aria-label="收起侧栏" onClick={() => setDrawerOpen(false)}>×</button>
                 </div>
                 <div className="filter-drawer-body">
                   <LocalFolderTree
@@ -1730,11 +1749,39 @@ export default function App(): JSX.Element {
                   />
                 </div>
                 {dragCardKey && <div className="drawer-drop-hint">拖到文件夹上即可归类</div>}
-              </div>
+              </aside>
             </div>
           )}
 
           <main className="main page-main" style={pageStyle}>
+            <div className="workspace-heading">
+              <div>
+                <h1>{view.query ? '搜索结果' : activeCollection?.name ?? activePage?.name ??
+                  (view.localFolderId ? localFolderPath(snapshot.localFolders, view.localFolderId).join(' / ') : null) ??
+                  (view.smart === 'all' ? '全部书签' : SMART_VIEW_META.find((item) => item.id === view.smart)?.label)}</h1>
+                <span aria-live="polite">{sorted.length} 个书签</span>
+              </div>
+              <div className="workspace-controls">
+                <select aria-label="书签排序" value={view.sort}
+                  onChange={(event) => setView((current) => ({ ...current, sort: event.target.value as ViewState['sort'] }))}>
+                  <option value="default">默认顺序</option><option value="recent-added">最近添加</option>
+                  <option value="recent-opened">最近打开</option><option value="frequent">打开次数</option>
+                  <option value="title">按标题</option><option value="custom">自定义顺序</option>
+                </select>
+                <select aria-label="书签分组" value={view.groupByFolder ? view.groupMode : 'none'} onChange={(event) => {
+                  const mode = event.target.value
+                  setView((current) => ({ ...current, groupByFolder: mode !== 'none', groupMode: mode === 'local' ? 'local' : 'browser' }))
+                }}>
+                  <option value="none">不分组</option><option value="local">本地文件夹</option>
+                  <option value="browser">浏览器文件夹</option>
+                </select>
+                <select aria-label="书签样式" value={settings.cardSize}
+                  onChange={(event) => void saveSettings({ cardSize: event.target.value })}>
+                  <option value="small">小卡片</option><option value="medium">中卡片</option>
+                  <option value="large">大卡片</option><option value="list">列表</option>
+                </select>
+              </div>
+            </div>
             {selection.size > 0 && (
               <BulkActionBar
                 count={selection.size}
@@ -1786,7 +1833,8 @@ export default function App(): JSX.Element {
               health={snapshot.health}
               density={density}
               dragEnabled={dragEnabled}
-              hoverPreview={hoverPreview}
+              hoverPreview={hoverPreview && settings.cardSize === 'large'}
+              showPinnedGroup={view.smart === 'all' && view.sort === 'default' && view.pageId === 'all' && !view.query && !view.pinnedOnly && !view.localFolderId && !view.folderKey && !view.collectionId && !view.tag && view.sourceIds.length === 0}
               offline={offline}
               selectedKeys={selection}
               selectionMode={selectionMode}
@@ -1804,6 +1852,7 @@ export default function App(): JSX.Element {
               collapsedGroups={collapsedGroups}
             />
           </main>
+          </div>
         </div>
         <DragOverlay dropAnimation={null}>
           {draggingItem ? (
@@ -1841,6 +1890,8 @@ export default function App(): JSX.Element {
         open={settingsOpen}
         settings={settings}
         snapshot={snapshot}
+        sidebarOpen={sidebarOpen}
+        onSidebarChange={setDrawerOpen}
         onClose={() => setSettingsOpen(false)}
         onSettings={setSettings}
         onReload={reload}

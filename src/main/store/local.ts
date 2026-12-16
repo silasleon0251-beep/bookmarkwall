@@ -1,10 +1,9 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
 import type { LocalBookmark } from '@shared/types'
-import { localStoreSchema } from '@shared/schema'
+import { localBookmarkSchema, localStoreSchema } from '@shared/schema'
 import { canonicalizeUrl } from '@main/sources/canonical'
 import type { RawEntry } from '@main/sources/types'
-import { readJsonUnknown, statSafe, writeJsonAtomic } from './atomic'
+import { preserveOriginal, readJsonUnknown, statSafe, writeJsonAtomic } from './atomic'
 
 export interface LocalData {
   version: number
@@ -37,24 +36,35 @@ function normalizeUrl(raw: string): { url: string; canonicalUrl: string; domain:
 export class LocalStore {
   data: LocalData = emptyLocal()
   corrupt = false
+  warning = ''
 
   constructor(private file: string) {}
 
   load(): void {
+    this.corrupt = false
+    this.warning = ''
     if (statSafe(this.file) == null) {
       this.data = emptyLocal()
       return
     }
-    const parsed = localStoreSchema.safeParse(readJsonUnknown(this.file))
+    const raw = readJsonUnknown(this.file)
+    let parsed = localStoreSchema.safeParse(raw)
     if (!parsed.success) {
-      this.corrupt = true
-      try {
-        fs.renameSync(this.file, `${this.file}.corrupt-${Date.now()}`)
-      } catch {
-        /* ignore */
+      preserveOriginal(this.file)
+      const rows = (raw as { items?: unknown } | null)?.items
+      const valid = Array.isArray(rows) ? rows.flatMap(row => {
+        const result = localBookmarkSchema.safeParse(row)
+        return result.success ? [result.data] : []
+      }) : []
+      if (!valid.length) {
+        this.corrupt = true
+        this.warning = '本地书签无法读取，已保留原文件。请在备份与数据中检查备份。'
+        this.data = emptyLocal()
+        return
       }
-      this.data = emptyLocal()
-      return
+      this.warning = '本地书签中有 ' + ((rows as unknown[]).length - valid.length) + ' 条异常，已跳过并保留原文件。'
+      parsed = localStoreSchema.safeParse({ items: valid })
+      if (!parsed.success) throw new Error('本地书签校验失败')
     }
     this.data = {
       version: 1,
@@ -101,8 +111,7 @@ export class LocalStore {
       createdAt: now,
       updatedAt: now
     }
-    this.data.items.push(bookmark)
-    this.save()
+    this.persist([...this.data.items, bookmark])
     return bookmark
   }
 
@@ -110,8 +119,9 @@ export class LocalStore {
     id: string,
     patch: { title?: string; url?: string; folderPath?: string[] }
   ): { bookmark: LocalBookmark; oldUrl: string } {
-    const bookmark = this.get(id)
-    if (!bookmark) throw new Error('本地书签不存在')
+    const previous = this.get(id)
+    if (!previous) throw new Error('本地书签不存在')
+    const bookmark = { ...previous }
     const oldUrl = bookmark.url
     if (patch.url !== undefined) {
       const normalized = normalizeUrl(patch.url)
@@ -127,22 +137,20 @@ export class LocalStore {
       bookmark.folderPath = normalizeFolderPath(patch.folderPath)
     }
     bookmark.updatedAt = new Date().toISOString()
-    this.save()
+    this.persist(this.data.items.map(row => row.id === id ? bookmark : row))
     return { bookmark, oldUrl }
   }
 
   remove(id: string): LocalBookmark | null {
     const bookmark = this.get(id)
     if (!bookmark) return null
-    this.data.items = this.data.items.filter((item) => item.id !== id)
-    this.save()
+    this.persist(this.data.items.filter((item) => item.id !== id))
     return bookmark
   }
 
   restore(bookmark: LocalBookmark): void {
     if (this.data.items.some((item) => item.id === bookmark.id)) return
-    this.data.items.push({ ...bookmark, folderPath: [...bookmark.folderPath] })
-    this.save()
+    this.persist([...this.data.items, { ...bookmark, folderPath: [...bookmark.folderPath] }])
   }
 
   captureUndo(): LocalBookmark[] {
@@ -150,8 +158,7 @@ export class LocalStore {
   }
 
   restoreUndo(items: LocalBookmark[]): void {
-    this.data.items = JSON.parse(JSON.stringify(items)) as LocalBookmark[]
-    this.save()
+    this.persist(structuredClone(items))
   }
 
   toRawEntries(): RawEntry[] {
@@ -170,25 +177,12 @@ export class LocalStore {
   }
 
   replaceAll(items: LocalBookmark[]): void {
-    this.data = {
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      items: items
-        .filter((item) => item && typeof item.id === 'string' && typeof item.url === 'string')
-        .map((item) => ({
-          id: item.id,
-          title: item.title || '',
-          url: item.url,
-          folderPath: normalizeFolderPath(item.folderPath),
-          createdAt: item.createdAt || new Date().toISOString(),
-          updatedAt: item.updatedAt || new Date().toISOString()
-        }))
-    }
-    this.save()
+    this.persist(items.map(item => ({ ...item, folderPath: normalizeFolderPath(item.folderPath) })))
   }
 
-  save(): void {
-    this.data.updatedAt = new Date().toISOString()
-    writeJsonAtomic(this.file, this.data)
+  private persist(items: LocalBookmark[]): void {
+    const next = { version: 1, updatedAt: new Date().toISOString(), items }
+    writeJsonAtomic(this.file, next)
+    this.data = next
   }
 }

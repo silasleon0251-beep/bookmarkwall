@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -6,6 +6,19 @@ using Xunit;
 
 namespace BookmarkWall.Host.Tests
 {
+    public sealed class WidgetPlacementTests
+    {
+        [Theory]
+        [InlineData(181, 237, 56, 240, true, 184)]
+        [InlineData(-100, -44, 360, -44, false, -404)]
+        [InlineData(100, 156, 360, 500, false, -52)]
+        [InlineData(100, 156, 56, 500, true, 100)]
+        public void AlignsNearEdgesAndPreservesFreeDrag(int start, int end, int size, int edge, bool dragging, int expected)
+        {
+            Assert.Equal(expected, WidgetPlacement.AlignAxis(start, end, size, new[] { edge }, dragging));
+        }
+    }
+
     public sealed class CanonicalUrlTests
     {
         [Fact]
@@ -117,6 +130,129 @@ namespace BookmarkWall.Host.Tests
             Directory.CreateDirectory(_dir);
             Environment.SetEnvironmentVariable("BOOKMARKWALL_USER_DATA", _dir);
             _paths = new HostPaths();
+        }
+
+        [Fact]
+        public void RepeatedOpensRemainDistinctAcrossRestart()
+        {
+            var queue = new CommandQueue(_paths);
+            var item = new WidgetIndexItem { Key = "one" };
+            var first = queue.Enqueue(item, "opened");
+            var second = queue.Enqueue(item, "opened");
+            Assert.NotEqual(first.Id, second.Id);
+            Assert.True(queue.Acknowledge(new[] { first.Id }));
+            Assert.Equal(second.Id, Assert.Single(new CommandQueue(_paths).Commands).Id);
+        }
+
+        [Fact]
+        public void FailedWritesDoNotPublishOrForgetCommands()
+        {
+            var queue = new CommandQueue(_paths);
+            var item = new WidgetIndexItem { Key = "one" };
+            var first = queue.Enqueue(item, "pin");
+            var sent = false;
+            queue.CommandAdded += _ => sent = true;
+            using (File.Open(_paths.WidgetCommandsFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.Null(queue.Enqueue(item, "hide"));
+                Assert.False(queue.Acknowledge(new[] { first.Id }));
+            }
+            Assert.False(sent);
+            Assert.Equal(first.Id, Assert.Single(queue.Commands).Id);
+            Assert.Equal(first.Id, Assert.Single(new CommandQueue(_paths).Commands).Id);
+        }
+
+        [Fact]
+        public void SecondHostCanRequestMainWindowMoreThanOnce()
+        {
+            var old = Environment.GetEnvironmentVariable("BOOKMARKWALL_TEST_INSTANCE");
+            Environment.SetEnvironmentVariable("BOOKMARKWALL_TEST_INSTANCE", Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var first = new SingleInstance())
+                using (var received = new System.Threading.AutoResetEvent(false))
+                {
+                    Assert.True(first.IsFirst);
+                    first.ListenForOpen(() => received.Set());
+                    for (var attempt = 0; attempt < 2; attempt++)
+                    {
+                        using (var second = new SingleInstance())
+                        {
+                            Assert.False(second.IsFirst);
+                            second.RequestOpen();
+                            Assert.True(received.WaitOne(TimeSpan.FromSeconds(3)));
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("BOOKMARKWALL_TEST_INSTANCE", old);
+            }
+        }
+
+        [Fact]
+        public void OpeningWidgetLinkCollapsesOnlyOnSuccessfulLaunch()
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var queue = new CommandQueue(_paths);
+                    var state = new WidgetStateStore(_paths);
+                    state.State.View = "all";
+                    state.State.Query = "example";
+                    state.State.Page = 2;
+                    state.Save();
+                    var restored = new WidgetStateStore(_paths);
+                    Assert.Equal("all", restored.State.View);
+                    Assert.Equal("example", restored.State.Query);
+                    Assert.Equal(2, restored.State.Page);
+                    var settings = new HostSettings();
+                    var index = new IndexStore(_paths, settings);
+                    var launched = false;
+                    var actions = new HostActions
+                    {
+                        OpenBookmark = _ => launched,
+                        CollapseWidget = () => restored.SetDisplay("collapsed")
+                    };
+                    using (var cache = new FaviconCache(_paths.FaviconDir))
+                    using (var form = new WidgetForm(index, queue, settings, restored, cache, actions))
+                    {
+                        var item = new WidgetIndexItem { Key = "a", Url = "https://example.invalid" };
+                        form.OnOpenRequested(item);
+                        Assert.Equal("expanded", restored.State.Display);
+                        Assert.True(queue.IsEmpty);
+                        launched = true;
+                        form.OnOpenRequested(item);
+                        Assert.Equal("collapsed", new WidgetStateStore(_paths).State.Display);
+                        Assert.Equal("opened", Assert.Single(queue.Commands).Type);
+                    }
+                }
+                catch (Exception error)
+                {
+                    failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            failure?.Throw();
+        }
+
+        [Fact]
+        public void PendingWidgetChangesDoNotMutateTheUnderlyingIndex()
+        {
+            var queue = new CommandQueue(_paths);
+            var item = new WidgetIndexItem { Key = "key" };
+            var entries = new[] { item };
+            queue.Enqueue(item, "opened");
+            queue.Enqueue(item, "hide");
+            Assert.Equal(1, queue.Preview(entries)[0].OpenCount);
+            Assert.True(queue.Preview(entries)[0].Hidden);
+            Assert.Equal(0, item.OpenCount);
+            Assert.False(item.Hidden);
         }
 
         [Fact]

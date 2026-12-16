@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -27,10 +27,16 @@ namespace BookmarkWall.Host
         private readonly HostIpc _ipc;
         private readonly HostActions _actions;
         private HotkeyManager _hotkeys;
+        private readonly JObject _hotkeyStatus = new JObject();
+        private readonly System.Windows.Forms.Timer _retry = new System.Windows.Forms.Timer { Interval = 10000 };
         private NotifyIcon _tray;
         private ContextMenuStrip _trayMenu;
         private WidgetForm _widget;
         private CapsuleForm _capsule;
+        private readonly System.Windows.Forms.Timer _hoverTimer = new System.Windows.Forms.Timer { Interval = 100 };
+        private DateTime? _hoverSince;
+        private DateTime? _outsideSince;
+        private Rectangle? _suppressUntilLeave;
         private QuickPanelForm _quick;
         private Process _mainProcess;
         private System.Windows.Forms.Timer _indexTimer;
@@ -43,6 +49,7 @@ namespace BookmarkWall.Host
         private int _mainLaunchAttempts;
         private bool _mainLaunchConfirmed;
         private bool _mainClosedByUser;
+        private System.Windows.Forms.Timer _openRetry;
 
         public HostApplicationContext(string[] args)
         {
@@ -57,19 +64,22 @@ namespace BookmarkWall.Host
             _single = new SingleInstance();
             if (!_single.IsFirst)
             {
-                HostIpc.TrySendOnce(new JObject { ["type"] = "open-main" });
+                _single.RequestOpen();
                 ExitThread();
                 Environment.Exit(0);
                 return;
             }
 
+            _hoverTimer.Tick += (_, __) => UpdateWidgetHover();
+            _hoverTimer.Start();
             _settings = HostSettings.Load(_paths.SettingsFile);
             _state = new WidgetStateStore(_paths);
-            _state.State.CollapsedStyle = _settings.Widget.CollapsedStyle;
             if (!_state.HasState)
             {
                 _state.State.Display = _settings.Widget.Display == "collapsed" ? "collapsed" : "expanded";
             }
+            if (_state.State.CollapsedStyle != _settings.Widget.CollapsedStyle)
+                _state.SetStyle(_settings.Widget.CollapsedStyle);
             _commands = new CommandQueue(_paths);
             _favicons = new FaviconCache(_paths.FaviconDir);
             _index = new IndexStore(_paths, _settings);
@@ -78,6 +88,12 @@ namespace BookmarkWall.Host
             _ipc = new HostIpc();
             _ipc.Message += OnPipeMessage;
             _ipc.Start();
+            _retry.Tick += (_, __) =>
+            {
+                if (_ipc.IsConnected)
+                    foreach (var pending in _commands.Commands) SendCommand(pending);
+            };
+            _retry.Start();
 
             _actions = new HostActions
             {
@@ -107,6 +123,8 @@ namespace BookmarkWall.Host
             WatchSettings();
             WatchIndex();
 
+            // Hover mode always starts as a compact widget. Display is transient.
+            _state.State.Display = "collapsed";
             if (_settings.Widget.Enabled || _args.Contains("--toggle-widget") || _args.Contains("--widget"))
             {
                 ShowWidget();
@@ -119,6 +137,7 @@ namespace BookmarkWall.Host
             {
                 OpenMain();
             }
+            _single.ListenForOpen(() => Post(() => OpenMain()));
             HostLog.Info("host ready");
         }
 
@@ -193,7 +212,15 @@ namespace BookmarkWall.Host
         private void RegisterHotkey(int id, string accelerator, Action action)
         {
             string message;
-            if (!_hotkeys.Register(id, accelerator, action, out message))
+            var registered = _hotkeys.Register(id, accelerator, action, out message);
+            var name = id == HotkeyMain ? "main" : id == HotkeyQuick ? "quick" : "widget";
+            _hotkeyStatus[name] = new JObject
+            {
+                ["hotkey"] = accelerator ?? "",
+                ["registered"] = registered,
+                ["message"] = message ?? ""
+            };
+            if (!registered)
             {
                 HostLog.Warn("hotkey not registered " + accelerator + ": " + message);
             }
@@ -212,16 +239,17 @@ namespace BookmarkWall.Host
         private void OpenMain(string extraArguments = null)
         {
             if (_exiting) return;
-            if (_ipc.IsConnected)
-            {
-                _ipc.Send(new JObject { ["type"] = "open-main" });
-                return;
-            }
+            var type = extraArguments == "--open-settings" ? "open-settings" : "open-main";
+            if (_ipc.IsConnected && _ipc.Send(new JObject { ["type"] = type })) return;
             if (_mainProcess != null)
             {
                 try
                 {
-                    if (!_mainProcess.HasExited) return;
+                    if (!_mainProcess.HasExited)
+                    {
+                        ScheduleOpen(extraArguments);
+                        return;
+                    }
                 }
                 catch
                 {
@@ -266,25 +294,19 @@ namespace BookmarkWall.Host
                 _mainProcess = Process.Start(startInfo);
                 if (_mainProcess != null)
                 {
-                    _mainProcess.EnableRaisingEvents = true;
-                    _mainProcess.Exited += (_, __) =>
+                    var launched = _mainProcess;
+                    launched.EnableRaisingEvents = true;
+                    launched.Exited += (_, __) => Post(() =>
                     {
-                        var elapsed = DateTime.UtcNow - _lastMainLaunch;
+                        if (_mainProcess != launched) return;
                         _mainProcess = null;
+                        launched.Dispose();
                         RebuildTrayMenu();
                         if (!_exiting && !_mainLaunchConfirmed && !_mainClosedByUser &&
-                            !_ipc.IsConnected && elapsed.TotalSeconds < 2 && _mainLaunchAttempts < 4)
-                        {
-                            var retry = new System.Windows.Forms.Timer { Interval = 600 };
-                            retry.Tick += (s, e) =>
-                            {
-                                retry.Stop();
-                                retry.Dispose();
-                                OpenMain();
-                            };
-                            retry.Start();
-                        }
-                    };
+                            !_ipc.IsConnected && DateTime.UtcNow - _lastMainLaunch < TimeSpan.FromSeconds(3) &&
+                            _mainLaunchAttempts < 4)
+                            ScheduleOpen(extraArguments);
+                    });
                 }
             }
             catch (Exception ex)
@@ -292,6 +314,19 @@ namespace BookmarkWall.Host
                 HostLog.Error("launch electron failed", ex);
                 MessageBox.Show("启动书签墙失败：" + ex.Message, "书签墙", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private void ScheduleOpen(string extraArguments)
+        {
+            if (_openRetry != null || _exiting) return;
+            _openRetry = new System.Windows.Forms.Timer { Interval = 350 };
+            _openRetry.Tick += (_, __) =>
+            {
+                _openRetry.Dispose();
+                _openRetry = null;
+                OpenMain(extraArguments);
+            };
+            _openRetry.Start();
         }
 
         private void OpenSettings()
@@ -321,14 +356,14 @@ namespace BookmarkWall.Host
         private void ShowWidget()
         {
             if (_exiting) return;
-            if (_state.State.Display == "collapsed") CreateCapsule();
-            else CreateExpandedWidget();
+            _state.State.Display = "collapsed";
+            CreateCapsule();
             if (!_settings.Widget.Enabled)
             {
                 HostSettingsFile.UpdateWidget(_paths.SettingsFile, widget => widget["enabled"] = true);
                 _settings.Widget.Enabled = true;
+                NotifyWidgetSettingsUpdated();
             }
-            RebuildTrayMenu();
             RebuildTrayMenu();
         }
 
@@ -389,9 +424,65 @@ namespace BookmarkWall.Host
             NativeMethods.TrimWorkingSet();
         }
 
+        private void UpdateWidgetHover()
+        {
+            if (_exiting) return;
+            var cursor = Cursor.Position;
+            var now = DateTime.UtcNow;
+            if (_suppressUntilLeave.HasValue)
+            {
+                if (_suppressUntilLeave.Value.Contains(cursor) ||
+                    (_capsule != null && !_capsule.IsDisposed && _capsule.Bounds.Contains(cursor)))
+                {
+                    _hoverSince = null;
+                    return;
+                }
+                _suppressUntilLeave = null;
+            }
+
+            if (_capsule != null && !_capsule.IsDisposed && _capsule.Visible)
+            {
+                _outsideSince = null;
+                if (_capsule.IsInteracting || !_capsule.Bounds.Contains(cursor))
+                {
+                    _hoverSince = null;
+                    return;
+                }
+                if (!_hoverSince.HasValue) _hoverSince = now;
+                if (now - _hoverSince.Value >= TimeSpan.FromMilliseconds(200)) ExpandWidget();
+            }
+            else if (_widget != null && !_widget.IsDisposed && _widget.Visible)
+            {
+                _hoverSince = null;
+                if (_widget.IsInteracting || _widget.Bounds.Contains(cursor))
+                {
+                    _outsideSince = null;
+                    return;
+                }
+                if (!_outsideSince.HasValue) _outsideSince = now;
+                if (now - _outsideSince.Value >= TimeSpan.FromMilliseconds(350)) CollapseWidget();
+            }
+            else
+            {
+                _hoverSince = null;
+                _outsideSince = null;
+            }
+        }
+
         private void CollapseWidget()
         {
             if (_exiting) return;
+            if (_widget != null && !_widget.IsDisposed)
+            {
+                var bounds = _widget.Bounds;
+                _widget.PersistBounds();
+                // Prevent reopening under the pointer after a link or the collapse button is clicked.
+                _suppressUntilLeave = bounds;
+                var compact = _state.State.Collapsed;
+                _state.SetBounds(WidgetPlacement.ResizeFrom(bounds, new Size(compact.Width, compact.Height)), true);
+            }
+            _hoverSince = null;
+            _outsideSince = null;
             _state.SetDisplay("collapsed");
             CreateCapsule();
             RebuildTrayMenu();
@@ -400,6 +491,14 @@ namespace BookmarkWall.Host
         private void ExpandWidget()
         {
             if (_exiting) return;
+            _suppressUntilLeave = null;
+            if (_capsule != null && !_capsule.IsDisposed)
+            {
+                var expanded = _state.State.Expanded;
+                _state.SetBounds(WidgetPlacement.ResizeFrom(_capsule.Bounds, new Size(expanded.Width, expanded.Height)), false);
+            }
+            _hoverSince = null;
+            _outsideSince = null;
             _state.SetDisplay("expanded");
             CreateExpandedWidget();
             RebuildTrayMenu();
@@ -409,6 +508,7 @@ namespace BookmarkWall.Host
         {
             if (_widget != null && !_widget.IsDisposed)
             {
+                _widget.PersistBounds();
                 _widget.Hide();
                 _widget.Dispose();
                 _widget = null;
@@ -423,6 +523,7 @@ namespace BookmarkWall.Host
             {
                 HostSettingsFile.UpdateWidget(_paths.SettingsFile, widget => widget["enabled"] = false);
                 _settings.Widget.Enabled = false;
+                NotifyWidgetSettingsUpdated();
             }
             RebuildTrayMenu();
         }
@@ -438,10 +539,19 @@ namespace BookmarkWall.Host
         {
             var changed = _settings.Widget.AlwaysOnTop != value;
             _settings.Widget.AlwaysOnTop = value;
-            if (changed) HostSettingsFile.UpdateWidget(_paths.SettingsFile, widget => widget["alwaysOnTop"] = value);
+            if (changed)
+            {
+                HostSettingsFile.UpdateWidget(_paths.SettingsFile, widget => widget["alwaysOnTop"] = value);
+                NotifyWidgetSettingsUpdated();
+            }
             if (_widget != null && !_widget.IsDisposed) _widget.ApplySettings();
             if (_capsule != null && !_capsule.IsDisposed) _capsule.ApplySettings();
             RebuildTrayMenu();
+        }
+
+        private void NotifyWidgetSettingsUpdated()
+        {
+            if (_ipc.IsConnected) _ipc.Send(new JObject { ["type"] = "widget-settings-updated" });
         }
 
         private void RefreshIndex()
@@ -518,7 +628,6 @@ namespace BookmarkWall.Host
             }
             else if (type == "main-closed")
             {
-                _mainProcess = null;
                 _mainLaunchAttempts = 0;
                 _mainClosedByUser = true;
                 RebuildTrayMenu();
@@ -527,16 +636,27 @@ namespace BookmarkWall.Host
             {
                 var ids = (message["ids"] as JArray)?.Select(item => (string)item)
                     .Where(item => !string.IsNullOrWhiteSpace(item)).ToList();
-                if (ids != null) _commands.Acknowledge(ids);
+                if (ids != null && _commands.Acknowledge(ids))
+                    _ipc.Send(new JObject { ["type"] = "commands-removed", ["ids"] = new JArray(ids) });
                 _index.ReloadFromElectron();
             }
             else if (type == "settings-changed")
             {
+                _settingsTimer?.Stop();
                 ReloadSettings();
+                _ipc.Send(new JObject
+                {
+                    ["type"] = "hotkey-status", ["requestId"] = message["requestId"],
+                    ["hotkeys"] = _hotkeyStatus.DeepClone()
+                });
             }
             else if (type == "open-main")
             {
                 OpenMain();
+            }
+            else if (type == "toggle-widget")
+            {
+                ToggleWidget();
             }
             else if (type == "open-quick")
             {
@@ -554,8 +674,9 @@ namespace BookmarkWall.Host
             {
                 _settingsWatcher = new FileSystemWatcher(_paths.UserData, "settings.json")
                 {
-                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName
                 };
+                _settingsWatcher.Renamed += (_, __) => Post(QueueSettingsReload);
                 _settingsWatcher.Changed += (_, __) => Post(QueueSettingsReload);
                 _settingsWatcher.Created += (_, __) => Post(QueueSettingsReload);
                 _settingsWatcher.EnableRaisingEvents = true;
@@ -593,6 +714,9 @@ namespace BookmarkWall.Host
             try
             {
                 var next = HostSettings.Load(_paths.SettingsFile);
+                _settings.Widget.IconSize = next.Widget.IconSize;
+                _settings.Widget.Theme = next.Widget.Theme;
+                _settings.Widget.Display = next.Widget.Display;
                 _settings.Widget.Enabled = next.Widget.Enabled;
                 _settings.Widget.AlwaysOnTop = next.Widget.AlwaysOnTop;
                 _settings.Widget.Opacity = next.Widget.Opacity;
@@ -608,12 +732,10 @@ namespace BookmarkWall.Host
                 if (_widget != null && !_widget.IsDisposed)
                 {
                     _widget.ApplySettings();
-                    if (next.Widget.Display == "collapsed") CollapseWidget();
                 }
                 else if (_capsule != null && !_capsule.IsDisposed)
                 {
                     _capsule.ApplySettings();
-                    if (next.Widget.Display == "expanded") ExpandWidget();
                 }
                 ApplyHotkeys();
                 if (loginChanged) StartupRegistration.Apply(_settings.System.StartAtLogin);
@@ -633,6 +755,8 @@ namespace BookmarkWall.Host
                 {
                     NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size
                 };
+                _indexWatcher.NotifyFilter |= NotifyFilters.FileName;
+                _indexWatcher.Renamed += (_, __) => Post(() => _index.ReloadFromElectron());
                 _indexWatcher.Changed += (_, __) => Post(() => _index.ReloadFromElectron());
                 _indexWatcher.Created += (_, __) => Post(() => _index.ReloadFromElectron());
                 _indexWatcher.EnableRaisingEvents = true;
@@ -654,6 +778,9 @@ namespace BookmarkWall.Host
                 if (_quick != null && !_quick.IsDisposed) _quick.ClosePanel();
                 if (_tray != null) _tray.Visible = false;
                 if (_hotkeys != null) _hotkeys.Dispose();
+                _openRetry?.Dispose();
+                _hoverTimer.Dispose();
+                _retry.Dispose();
                 _ipc.Dispose();
                 if (_settingsWatcher != null) _settingsWatcher.Dispose();
                 if (_indexWatcher != null) _indexWatcher.Dispose();

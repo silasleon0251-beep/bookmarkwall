@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import path from 'node:path'
 import type { BackupInfo, TransferBundle } from '@shared/types'
 import { ensureDir, listFiles, readJsonUnknown, statSafe, writeJsonAtomic } from './atomic'
@@ -16,9 +18,8 @@ function timestamp(): string {
   return new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
 }
 
-export function createBackup(dir: string, payload: BackupPayload): BackupInfo | null {
-  ensureDir(dir)
-  const fileName = `backup-${timestamp()}-${Date.now() % 1000}.json`
+export function createBackup(dir: string, payload: BackupPayload): BackupInfo {
+  const fileName = `backup-${timestamp()}-${randomUUID()}.json`
   const bundle: TransferBundle = {
     format: 'bookmarkwall-backup',
     version: 3,
@@ -31,10 +32,12 @@ export function createBackup(dir: string, payload: BackupPayload): BackupInfo | 
     icons: payload.icons
   }
   try {
+    ensureDir(dir)
     writeJsonAtomic(path.join(dir, fileName), bundle)
+    if (!isDeepStrictEqual(readBackup(dir, fileName), JSON.parse(JSON.stringify(bundle)))) throw new Error('备份回读不一致')
     pruneBackups(dir)
   } catch {
-    return null
+    throw new Error('备份失败，请检查磁盘空间和数据目录权限。未执行后续覆盖操作。')
   }
   const stat = statSafe(path.join(dir, fileName))
   return {

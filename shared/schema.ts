@@ -58,7 +58,8 @@ export const savedViewSchema = z.object({
 export const librarySchema = z.object({
   version: z.number().catch(1),
   updatedAt: dateString,
-  items: z.record(z.string(), localMetaSchema).catch({}),
+  items: z.record(z.string(), localMetaSchema),
+  widgetReceipts: z.array(z.string()).default([]),
   orders: z.record(z.string(), z.array(z.string())).catch({}),
   tagVocabulary: z.array(z.string()).catch([]),
   collections: z.array(z.unknown()).catch([]),
@@ -70,9 +71,9 @@ export const librarySchema = z.object({
 })
 
 export const localBookmarkSchema = z.object({
-  id: z.string(),
+  id: z.string().min(1),
   title: z.string().default(''),
-  url: z.string(),
+  url: z.string().trim().min(1),
   folderPath: z.array(z.string()).default([]),
   createdAt: dateString,
   updatedAt: dateString
@@ -81,7 +82,7 @@ export const localBookmarkSchema = z.object({
 export const localStoreSchema = z.object({
   version: z.number().catch(1),
   updatedAt: dateString,
-  items: z.array(localBookmarkSchema).catch([])
+  items: z.array(localBookmarkSchema)
 })
 
 export const healthEntrySchema = z.object({
@@ -100,7 +101,7 @@ export const healthStoreSchema = z.object({
 
 export const importedEntrySchema = z.object({
   title: z.string().default(''),
-  url: z.string().default(''),
+  url: z.string().trim().min(1),
   folderPath: z.array(z.string()).default([]),
   addedAt: z.string().nullable().default(null)
 })
@@ -108,7 +109,7 @@ export const importedEntrySchema = z.object({
 export const importedStoreSchema = z.object({
   version: z.number().catch(1),
   updatedAt: dateString,
-  items: z.array(importedEntrySchema).catch([])
+  items: z.array(importedEntrySchema)
 })
 
 export const aiSuggestionSchema = z.object({

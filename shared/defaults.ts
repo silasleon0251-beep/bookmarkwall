@@ -18,6 +18,7 @@ export const DEFAULT_TAXONOMY = [
 export const DEFAULT_SETTINGS: AppSettings = {
   version: 4,
   theme: 'dark',
+  accentColor: 'green',
   density: 'comfortable',
   uiScale: 1,
   iconScale: 1,
@@ -65,6 +66,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   firstRun: true
 }
+
+export const ACCENT_COLORS = [
+  { id: 'green', label: '松绿', swatch: '#428561' },
+  { id: 'blue', label: '湖蓝', swatch: '#497ac9' },
+  { id: 'purple', label: '浅紫', swatch: '#8a62bd' },
+  { id: 'warm', label: '暖橘', swatch: '#bf6e4c' }
+] as const
 
 export const AI_PRESETS: Record<string, { baseUrl: string; model: string; label: string }> = {
   deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', label: 'DeepSeek' },

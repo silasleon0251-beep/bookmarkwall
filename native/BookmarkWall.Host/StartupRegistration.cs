@@ -1,5 +1,5 @@
 using System;
-using System.IO;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace BookmarkWall.Host
@@ -36,27 +36,35 @@ namespace BookmarkWall.Host
 
     internal sealed class SingleInstance : IDisposable
     {
-        private readonly System.Threading.Mutex _mutex;
+        private readonly Mutex _mutex;
+        private readonly EventWaitHandle _openRequested;
+        private RegisteredWaitHandle _listener;
         public bool IsFirst { get; }
 
         public SingleInstance()
         {
-            bool created;
-            _mutex = new System.Threading.Mutex(true, "Local\\BookmarkWall.Host", out created);
+            var name = "Local\\BookmarkWall.Host" + Environment.GetEnvironmentVariable("BOOKMARKWALL_TEST_INSTANCE");
+            _openRequested = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".OpenMain");
+            _mutex = new Mutex(true, name, out var created);
             IsFirst = created;
+        }
+
+        public void RequestOpen()
+        {
+            _openRequested.Set();
+        }
+
+        public void ListenForOpen(Action open)
+        {
+            _listener = ThreadPool.RegisterWaitForSingleObject(_openRequested, (_, __) => open(), null, Timeout.Infinite, false);
         }
 
         public void Dispose()
         {
-            try
-            {
-                if (IsFirst) _mutex.ReleaseMutex();
-                _mutex.Dispose();
-            }
-            catch
-            {
-                /* ignore */
-            }
+            _listener?.Unregister(null);
+            _openRequested.Dispose();
+            if (IsFirst) _mutex.ReleaseMutex();
+            _mutex.Dispose();
         }
     }
 }

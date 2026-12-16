@@ -147,6 +147,9 @@ namespace BookmarkWall.Host
 
     internal sealed class WidgetIndexItem
     {
+        // Queue overlays edit only scalar fields. The shared index stays unchanged.
+        public WidgetIndexItem CloneForDisplay() { return (WidgetIndexItem)MemberwiseClone(); }
+
         [JsonProperty("key")] public string Key { get; set; }
         [JsonProperty("title")] public string Title { get; set; }
         [JsonProperty("url")] public string Url { get; set; }
@@ -257,5 +260,10 @@ namespace BookmarkWall.Host
         [JsonProperty("expanded")] public RectState Expanded { get; set; }
         [JsonProperty("collapsed")] public RectState Collapsed { get; set; }
         [JsonProperty("monitor")] public string Monitor { get; set; }
+        [JsonProperty("view")] public string View { get; set; }
+        [JsonProperty("filterKind")] public string FilterKind { get; set; }
+        [JsonProperty("filterId")] public string FilterId { get; set; }
+        [JsonProperty("query")] public string Query { get; set; }
+        [JsonProperty("page")] public int Page { get; set; }
     }
 }

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { errorText, unwrap } from '../lib/api'
 import { absoluteDateTime, formatNumber } from '../lib/format'
-import { AI_PRESETS } from '@shared/defaults'
+import { ACCENT_COLORS, AI_PRESETS } from '@shared/defaults'
 
 type Tab = 'sources' | 'appearance' | 'preview' | 'health' | 'efficiency' | 'ai' | 'system' | 'data' | 'about'
 
@@ -33,6 +33,8 @@ interface SettingsModalProps {
   open: boolean
   settings: SettingsView['settings'] | null
   snapshot: Snapshot | null
+  sidebarOpen: boolean
+  onSidebarChange: (open: boolean) => void
   onClose: () => void
   onSettings: (settings: SettingsView['settings']) => void
   onReload: () => Promise<void>
@@ -86,6 +88,8 @@ export default function SettingsModal({
   open,
   settings,
   snapshot,
+  sidebarOpen,
+  onSidebarChange,
   onClose,
   onSettings,
   onReload,
@@ -140,7 +144,7 @@ export default function SettingsModal({
       const result = await unwrap(window.api.settings.set(patch))
       onSettings(result.settings)
       setHotkeyStates(result.hotkeys)
-      const failed = Object.values(result.hotkeys).filter((state) => !state.registered && state.message)
+      const failed = Object.values(result.hotkeys).filter((state) => state.hotkey && !state.registered && state.message)
       if (failed.length > 0) {
         onNotify('warn', failed.map((state) => state.message).join('；'))
       } else if (message) {
@@ -254,16 +258,32 @@ export default function SettingsModal({
           ))}
         </div>
       </Row>
-      <Row title="卡片大小" description="主界面默认大卡片；可随时在“更多”里切换">
+      <Row title="主题颜色">
+        <div className="theme-colors" role="group" aria-label="主题颜色">
+          {ACCENT_COLORS.map(({ id, label, swatch }) => (
+            <button key={id} type="button" className="ghost-button small"
+              aria-pressed={settings.accentColor === id} onClick={() => void applyPatch({ accentColor: id })}>
+              <span style={{ backgroundColor: swatch }} aria-hidden="true" />{label}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row title="侧栏">
+        <select aria-label="侧栏" value={sidebarOpen ? 'open' : 'closed'}
+          onChange={(event) => onSidebarChange(event.target.value === 'open')}>
+          <option value="open">展开</option><option value="closed">收起</option>
+        </select>
+      </Row>
+      <Row title="书签样式" description="大卡片显示网页预览">
         <div className="segmented">
-          {(['large', 'medium', 'small'] as const).map((size) => (
+          {(['large', 'medium', 'small', 'list'] as const).map((size) => (
             <button
               key={size}
               type="button"
               className={settings.cardSize === size ? 'on' : ''}
               onClick={() => void applyPatch({ cardSize: size })}
             >
-              {size === 'large' ? '大' : size === 'medium' ? '中' : '小'}
+              {size === 'large' ? '大卡片' : size === 'medium' ? '中卡片' : size === 'small' ? '小卡片' : '列表'}
             </button>
           ))}
         </div>
@@ -584,9 +604,9 @@ export default function SettingsModal({
       {hotkeyStates && (
         <div className="hotkey-state-list">
           {(['main', 'quick', 'widget'] as HotkeyId[]).map((id) => (
-            <div key={id} className={`inline-status ${hotkeyStates[id].registered ? 'ok' : 'bad'}`}>
+            <div key={id} className={`inline-status ${!hotkeyStates[id].hotkey || hotkeyStates[id].registered ? 'ok' : 'bad'}`}>
               {id === 'main' ? '主窗口' : id === 'quick' ? '快捷面板' : '小组件'}：
-              {hotkeyStates[id].registered ? `已生效（${hotkeyStates[id].hotkey}）` : hotkeyStates[id].message}
+              {!hotkeyStates[id].hotkey ? '已停用' : hotkeyStates[id].registered ? `已生效（${hotkeyStates[id].hotkey}）` : hotkeyStates[id].message}
             </div>
           ))}
         </div>
@@ -620,18 +640,10 @@ export default function SettingsModal({
         />
         <span className="range-value">{Math.round(settings.widget.opacity * 100)}%</span>
       </Row>
-      <Row title="首次启动形态" description="首次运行使用；之后记住上次收起/展开状态">
-        <select
-          value={settings.widget.display}
-          onChange={(event) =>
-            void applyPatch({ widget: { display: event.target.value as 'expanded' | 'collapsed' } })
-          }
-        >
-          <option value="expanded">展开小窗口</option>
-          <option value="collapsed">收起为挂件</option>
-        </select>
+      <Row title="悬停展开" description="移入挂件自动展开，移出或打开网站后自动收起">
+        <span className="range-value">自动</span>
       </Row>
-      <Row title="收起样式" description="常驻桌面时的两种挂件形态">
+      <Row title="收起样式" description="收起后的挂件形态，拖动时可吸附到屏幕或其他窗口边缘">
         <select
           value={settings.widget.collapsedStyle}
           onChange={(event) =>
@@ -709,6 +721,17 @@ export default function SettingsModal({
     </div>
   )
 
+  const restoreBackup = async (id: string | null): Promise<void> => {
+    try {
+      if (!await unwrap(window.api.transfer.restore(id))) return
+      await onReload()
+      await refreshBackups()
+      onNotify('success', '备份已恢复')
+    } catch (error) {
+      onNotify('error', errorText(error))
+    }
+  }
+
   const renderData = (): JSX.Element => (
     <div className="settings-pane">
       <div className="pane-actions">
@@ -778,6 +801,10 @@ export default function SettingsModal({
         </button>
       </div>
 
+      <p>JSON 保存本地书签、导入记录和整理信息。迁移浏览器中的网址请另行导出书签 HTML。</p>
+      <button type="button" className="ghost-button small" onClick={() => void restoreBackup(null)}>
+        <Upload size={14} />从 JSON 备份恢复
+      </button>
       <h4>备份历史</h4>
       <ul className="backup-list">
         {backups.map((backup) => (
@@ -789,17 +816,7 @@ export default function SettingsModal({
             <button
               type="button"
               className="ghost-button tiny"
-              onClick={async () => {
-                if (!window.confirm('恢复这个备份会覆盖当前的标签/备注/本地导入数据，确定继续？')) return
-                try {
-                  await unwrap(window.api.transfer.restore(backup.id))
-                  await onReload()
-                  await refreshBackups()
-                  onNotify('success', '备份已恢复')
-                } catch (error) {
-                  onNotify('error', errorText(error))
-                }
-              }}
+              onClick={() => void restoreBackup(backup.id)}
             >
               恢复
             </button>
@@ -880,23 +897,23 @@ export default function SettingsModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="settings-modal" onClick={(event) => event.stopPropagation()}>
+      <div className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(event) => event.stopPropagation()}>
         <header className="settings-header">
           <div>
-            <span className="drawer-eyebrow">Preferences</span>
-            <h2>设置</h2>
+            <h2 id="settings-title">设置</h2>
           </div>
           <button type="button" className="icon-button" onClick={onClose} title="关闭">
             <X size={18} />
           </button>
         </header>
         <div className="settings-body">
-          <nav className="settings-tabs">
+          <nav className="settings-tabs" aria-label="设置分类">
             {TABS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 className={tab === item.id ? 'on' : ''}
+                aria-current={tab === item.id ? 'page' : undefined}
                 onClick={() => setTab(item.id)}
               >
                 {item.label}
@@ -904,6 +921,7 @@ export default function SettingsModal({
             ))}
           </nav>
           <div className="settings-content">
+            <h3 className="settings-section-title">{TABS.find((item) => item.id === tab)?.label}</h3>
             {tab === 'sources' && renderSources()}
             {tab === 'appearance' && renderAppearance()}
             {tab === 'preview' && renderPreview()}

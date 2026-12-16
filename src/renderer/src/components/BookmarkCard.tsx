@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 import type { BookmarkItem, Density, HealthInfo, SourceInfo } from '@shared/types'
 import { useSortable } from '@dnd-kit/sortable'
-import { AlertTriangle, ExternalLink, GripVertical, Image, Info, Loader2, Pin, Sparkles } from 'lucide-react'
+import { AlertTriangle, Ellipsis, ExternalLink, GripVertical, Image, Info, Loader2, Pin, Sparkles } from 'lucide-react'
 import { hueOf, initialOf, shortDomain } from '../lib/format'
 import { sourceColor } from '@shared/defaults'
 
@@ -264,6 +264,26 @@ export default function BookmarkCard({
         )}
       </div>
 
+      {selectionMode && (
+        <label className="compact-card-select" onClick={(event) => event.stopPropagation()}>
+          <input type="checkbox" checked={selected} aria-label={`选择 ${item.title}`}
+            onChange={() => undefined} onClick={(event) => onSelectToggle(item, event)} />
+        </label>
+      )}
+      <div className="card-identity" aria-hidden="true">
+        <span>{initialOf(item.domain || item.title)}</span>
+        {(customIcon || !faviconFailed) && (
+          <img src={customIcon || `media://favicon/${encodeURIComponent(item.domain)}`}
+            alt="" loading="lazy" draggable={false} onError={() => setFaviconFailed(true)} />
+        )}
+      </div>
+      <button type="button" className="card-action card-menu" aria-label={`整理 ${item.title}`}
+        title="整理书签" onClick={(event) => {
+          event.stopPropagation()
+          onContextMenu(item, event)
+        }}>
+        <Ellipsis size={16} aria-hidden="true" />
+      </button>
       <div className="card-body">
         <h3 className="card-title" title={item.title}>
           {item.title}

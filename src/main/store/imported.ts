@@ -1,6 +1,6 @@
-import { importedStoreSchema } from '@shared/schema'
+import { importedEntrySchema, importedStoreSchema } from '@shared/schema'
 import type { RawEntry } from '@main/sources/types'
-import { readJsonUnknown, statSafe, writeJsonAtomic } from './atomic'
+import { preserveOriginal, readJsonUnknown, statSafe, writeJsonAtomic } from './atomic'
 
 export interface ImportedEntry {
   title: string
@@ -21,7 +21,7 @@ function emptyImported(): ImportedData {
 
 export class ImportedStore {
   data: ImportedData = emptyImported()
-  private dirty = false
+  warning = ''
 
   constructor(private file: string) {}
 
@@ -30,10 +30,23 @@ export class ImportedStore {
       this.data = emptyImported()
       return
     }
-    const parsed = importedStoreSchema.safeParse(readJsonUnknown(this.file))
+    const raw = readJsonUnknown(this.file)
+    let parsed = importedStoreSchema.safeParse(raw)
     if (!parsed.success) {
-      this.data = emptyImported()
-      return
+      preserveOriginal(this.file)
+      const rows = (raw as { items?: unknown } | null)?.items
+      if (!Array.isArray(rows)) {
+        this.warning = '导入记录异常，已保留原文件。请在备份与数据中检查备份。'
+        this.data = emptyImported()
+        return
+      }
+      const valid = rows.flatMap(row => {
+        const result = importedEntrySchema.safeParse(row)
+        return result.success ? [result.data] : []
+      })
+      this.warning = '导入记录中有 ' + (rows.length - valid.length) + ' 条异常，已跳过并保留原文件。'
+      parsed = importedStoreSchema.safeParse({ items: valid })
+      if (!parsed.success) throw new Error('导入记录校验失败')
     }
     this.data = {
       version: 1,
@@ -53,16 +66,16 @@ export class ImportedStore {
 
   addMany(entries: ImportedEntry[]): number {
     const seen = new Set(this.data.items.map((item) => item.url))
+    const items = [...this.data.items]
     let added = 0
     for (const entry of entries) {
       if (!entry.url || seen.has(entry.url)) continue
       seen.add(entry.url)
-      this.data.items.push(entry)
+      items.push(entry)
       added += 1
     }
     if (added > 0) {
-      this.data.updatedAt = new Date().toISOString()
-      this.save()
+      this.replaceAll(items)
     }
     return added
   }
@@ -83,24 +96,12 @@ export class ImportedStore {
   }
 
   replaceAll(items: ImportedEntry[]): void {
-    this.data = {
+    const next = {
       version: 1,
       updatedAt: new Date().toISOString(),
       items: items.filter((item) => Boolean(item.url))
     }
-    this.save()
-  }
-
-  save(): void {
-    this.dirty = false
-    try {
-      writeJsonAtomic(this.file, this.data)
-    } catch {
-      this.dirty = true
-    }
-  }
-
-  flush(): void {
-    if (this.dirty) this.save()
+    writeJsonAtomic(this.file, next)
+    this.data = next
   }
 }

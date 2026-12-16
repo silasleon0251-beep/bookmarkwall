@@ -42,17 +42,6 @@ namespace BookmarkWall.Host
             WidgetCommand command;
             lock (_gate)
             {
-                if (type == "opened")
-                {
-                    var existing = _data.Commands.FirstOrDefault(c => c.Type == "opened" && c.Key == item.Key);
-                    if (existing != null)
-                    {
-                        existing.CreatedAt = DateTime.UtcNow.ToString("o");
-                        SaveLocked();
-                        RaiseAdded(existing);
-                        return existing;
-                    }
-                }
                 command = new WidgetCommand
                 {
                     Id = Guid.NewGuid().ToString("N"),
@@ -62,8 +51,11 @@ namespace BookmarkWall.Host
                     CreatedAt = DateTime.UtcNow.ToString("o")
                 };
                 _data.Commands.Add(command);
-                if (_data.Commands.Count > 500) _data.Commands.RemoveRange(0, _data.Commands.Count - 500);
-                SaveLocked();
+                if (!SaveLocked())
+                {
+                    _data.Commands.Remove(command);
+                    return null;
+                }
             }
             RaiseAdded(command);
             return command;
@@ -73,6 +65,14 @@ namespace BookmarkWall.Host
         {
             var handler = CommandAdded;
             if (handler != null) handler(command);
+        }
+
+        public List<WidgetIndexItem> Preview(IList<WidgetIndexItem> items)
+        {
+            if (IsEmpty) return items as List<WidgetIndexItem> ?? items.ToList();
+            var copy = items.Select(item => item.CloneForDisplay()).ToList();
+            ApplyTo(copy);
+            return copy;
         }
 
         public void Apply(WidgetIndex index)
@@ -104,35 +104,31 @@ namespace BookmarkWall.Host
             }
         }
 
-        public void Acknowledge(IEnumerable<string> ids)
+        public bool Acknowledge(IEnumerable<string> ids)
         {
             var set = new HashSet<string>(ids ?? Enumerable.Empty<string>());
-            if (set.Count == 0) return;
+            if (set.Count == 0) return false;
             lock (_gate)
             {
-                _data.Commands.RemoveAll(c => set.Contains(c.Id));
-                SaveLocked();
+                var previous = _data.Commands;
+                _data.Commands = previous.Where(c => !set.Contains(c.Id)).ToList();
+                if (SaveLocked()) return true;
+                _data.Commands = previous;
+                return false;
             }
         }
 
-        public void Clear()
-        {
-            lock (_gate)
-            {
-                _data.Commands.Clear();
-                SaveLocked();
-            }
-        }
-
-        private void SaveLocked()
+        private bool SaveLocked()
         {
             try
             {
                 JsonFile.Write(_paths.WidgetCommandsFile, _data);
+                return true;
             }
             catch (Exception ex)
             {
                 HostLog.Warn("command queue save failed: " + ex.Message);
+                return false;
             }
         }
     }

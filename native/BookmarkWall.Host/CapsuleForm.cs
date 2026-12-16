@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
@@ -17,6 +17,8 @@ namespace BookmarkWall.Host
         private readonly Font _smallFont = new Font("Segoe UI", 8f);
         private bool _dragging;
         private bool _dragMoved;
+        private ContextMenuStrip _activeMenu;
+        public bool IsInteracting => _dragging || Capture || (_activeMenu != null && _activeMenu.Visible);
         private Point _dragStart;
         private Point _formStart;
 
@@ -203,7 +205,11 @@ namespace BookmarkWall.Host
             if (!_dragging) return;
             _dragging = false;
             Capture = false;
-            if (_dragMoved) _state.SetBounds(Bounds, true);
+            if (_dragMoved)
+            {
+                Bounds = WidgetPlacement.Snap(Bounds);
+                _state.SetBounds(Bounds, true);
+            }
             else if (_actions.ExpandWidget != null) _actions.ExpandWidget();
         }
 
@@ -223,6 +229,12 @@ namespace BookmarkWall.Host
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("隐藏小组件", null, (_, __) => { if (_actions.HideWidget != null) _actions.HideWidget(); });
             menu.Items.Add("退出书签墙", null, (_, __) => { if (_actions.ExitHost != null) _actions.ExitHost(); });
+            _activeMenu = menu;
+            menu.Closed += (_, __) =>
+            {
+                if (_activeMenu == menu) _activeMenu = null;
+                menu.Dispose();
+            };
             menu.Show(this, location);
         }
 

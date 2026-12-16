@@ -1,11 +1,11 @@
 import type { AppSettings, AiPreset, CustomSource, SettingsView } from '@shared/types'
 import type { WidgetTheme } from '@shared/types'
-import { DEFAULT_SETTINGS, BROWSER_DIRS } from '@shared/defaults'
+import { DEFAULT_SETTINGS, BROWSER_DIRS, ACCENT_COLORS } from '@shared/defaults'
 import { readJsonUnknown, writeJsonAtomic } from './atomic'
 
 const PRESETS: AiPreset[] = ['deepseek', 'openai', 'ollama', 'custom']
 const THEMES = ['system', 'dark', 'light'] as const
-const CARD_SIZES = ['large', 'medium', 'small'] as const
+const CARD_SIZES = ['large', 'medium', 'small', 'list'] as const
 const WIDGET_THEMES: WidgetTheme[] = ['system', 'dark', 'light', 'warm', 'cool', 'paper']
 const WIDGET_ICON_SIZES = ['small', 'medium', 'large'] as const
 
@@ -89,6 +89,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   return {
     version: 4,
     theme,
+    accentColor: ACCENT_COLORS.find(({ id }) => id === source.accentColor)?.id ?? defaults.accentColor,
     density,
     uiScale: asNumber(source.uiScale, defaults.uiScale, 0.85, 1.25),
     iconScale: asNumber(source.iconScale, defaults.iconScale, 0.85, 1.25),
@@ -117,7 +118,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
       taxonomy: taxonomy.length > 0 ? taxonomy : defaults.ai.taxonomy
     },
     system: {
-      hotkey: asString(system.hotkey, defaults.system.hotkey).trim() || defaults.system.hotkey,
+      hotkey: asString(system.hotkey, defaults.system.hotkey).trim() || (sourceVersion < 4 ? defaults.system.hotkey : ''),
       quickHotkey: asString(system.quickHotkey, defaults.system.quickHotkey).trim(),
       widgetHotkey: asString(system.widgetHotkey, defaults.system.widgetHotkey).trim(),
       closeToTray: asBool(system.closeToTray, defaults.system.closeToTray),
@@ -186,6 +187,13 @@ export class SettingsStore {
     return this.data
   }
 
+  syncWidgetWindowSettings(): void {
+    const raw = readJsonUnknown(this.file)
+    if (!isRecord(raw) || !isRecord(raw.widget)) return
+    const { enabled, alwaysOnTop } = normalizeSettings(raw).widget
+    this.data = { ...this.data, widget: { ...this.data.widget, enabled, alwaysOnTop } }
+  }
+
   view(): SettingsView['settings'] {
     return sanitizeForRenderer(this.data)
   }
@@ -196,6 +204,7 @@ export class SettingsStore {
       safePatch.ai = { ...safePatch.ai }
       delete (safePatch.ai as Record<string, unknown>).apiKeyEncrypted
     }
+    this.syncWidgetWindowSettings()
     const merged = deepMerge(this.data, safePatch)
     this.data = normalizeSettings(merged)
     this.save()
