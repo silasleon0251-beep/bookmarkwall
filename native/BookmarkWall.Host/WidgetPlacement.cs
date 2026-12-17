@@ -23,10 +23,16 @@ namespace BookmarkWall.Host
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out NativeRect rect, int size);
         [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] private static extern int GetCloaked(IntPtr hwnd, int attr, out int value, int size);
 
-        private static IEnumerable<Rectangle> Windows()
+        private static List<Rectangle> _windowSnapshot = new List<Rectangle>();
+        private static DateTime _windowSnapshotTime;
+
+        private static IEnumerable<Rectangle> Windows(bool refresh)
         {
+            var now = DateTime.UtcNow;
+            if (!refresh && now - _windowSnapshotTime < TimeSpan.FromMilliseconds(800)) return _windowSnapshot;
             var windows = new List<Rectangle>();
-            var ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            uint ownPid;
+            using (var process = System.Diagnostics.Process.GetCurrentProcess()) ownPid = (uint)process.Id;
             EnumWindows((hwnd, unused) =>
             {
                 uint pid;
@@ -46,6 +52,8 @@ namespace BookmarkWall.Host
                 if (bounds.Width >= 80 && bounds.Height >= 60) windows.Add(bounds);
                 return true;
             }, IntPtr.Zero);
+            _windowSnapshot = windows;
+            _windowSnapshotTime = now;
             return windows;
         }
 
@@ -65,7 +73,7 @@ namespace BookmarkWall.Host
             var area = Screen.FromRectangle(old).WorkingArea;
             var xs = new List<int> { area.Left, area.Right };
             var ys = new List<int> { area.Top, area.Bottom };
-            foreach (var window in Windows())
+            foreach (var window in Windows(dragging))
             {
                 if (old.Bottom >= window.Top - SnapDistance && old.Top <= window.Bottom + SnapDistance)
                 {

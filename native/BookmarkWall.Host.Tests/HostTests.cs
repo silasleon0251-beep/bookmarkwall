@@ -1,11 +1,95 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Xunit;
 
 namespace BookmarkWall.Host.Tests
 {
+    public sealed class ScopePickerTests
+    {
+        [Fact]
+        public void FiltersByCategoryAndSearchIncludingLocalFolders()
+        {
+            var options = new[]
+            {
+                new FilterOption { Kind = "all", Label = "全部范围" },
+                new FilterOption { Kind = "tag", Label = "标签：Godot" },
+                new FilterOption { Kind = "folder", Label = "文件夹：Godot 文档" },
+                new FilterOption { Kind = "localfolder", Label = "我的文件夹：项目" },
+                new FilterOption { Kind = "collection", Label = "集合：开发" }
+            };
+            Assert.Single(ScopePickerForm.Filter(options, "tag", "godot"));
+            Assert.Equal(2, ScopePickerForm.Filter(options, "folder", "").Count);
+            Assert.Single(ScopePickerForm.Filter(options, "all", "开发"));
+            Assert.Empty(ScopePickerForm.Filter(options, "collection", "Godot"));
+        }
+
+        [Fact]
+        public void SearchUpdatesThePickerAndSelectionIsReturned()
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var options = Enumerable.Range(0, 100).Select(i => new FilterOption
+                        { Kind = "tag", Id = i.ToString(), Label = "标签：项目 " + i }).ToList();
+                    using (var picker = new ScopePickerForm(options, null, () => WidgetPalette.Resolve("light")))
+                    {
+                        var search = picker.Controls.OfType<System.Windows.Forms.TextBox>().Single();
+                        var list = picker.Controls.OfType<System.Windows.Forms.ListBox>().Single();
+                        search.Text = "项目 42";
+                        Assert.Single(list.Items.Cast<object>());
+                        FilterOption picked = null;
+                        picker.Picked += option => picked = option;
+                        typeof(ScopePickerForm).GetMethod("Pick", System.Reflection.BindingFlags.Instance |
+                            System.Reflection.BindingFlags.NonPublic).Invoke(picker, new object[] { 0 });
+                        Assert.Equal("42", picked.Id);
+                    }
+                }
+                catch (Exception error)
+                {
+                    failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            failure?.Throw();
+        }
+    }
+
+    public sealed class WidgetGridLayoutTests
+    {
+        [Theory]
+        [InlineData(400, 261, 4, 2)]
+        [InlineData(560, 641, 6, 5)]
+        [InlineData(320, 201, 3, 2)]
+        public void AdaptsGridAndUsesAvailableSpace(int width, int height, int columns, int rows)
+        {
+            var layout = WidgetGridLayout.ForSize(new System.Drawing.Size(width, height));
+            Assert.Equal(columns, layout.Columns);
+            Assert.Equal(rows, layout.Rows);
+            var first = layout.Cell(0, 0);
+            var last = layout.Cell(columns - 1, rows - 1);
+            Assert.InRange(width - last.Right, 12, 13);
+            Assert.InRange(height - WidgetGridLayout.PageBarHeight - last.Bottom, 6, 7);
+            Assert.True(last.Bottom > first.Bottom);
+        }
+
+        [Theory]
+        [InlineData(24, 135, 30, 0)]
+        [InlineData(32, 135, 30, 1)]
+        [InlineData(500, 135, 30, 4)]
+        [InlineData(0, 0, 8, 0)]
+        public void KeepsTheAnchorOnAValidPage(int anchor, int count, int capacity, int page)
+        {
+            Assert.Equal(page, WidgetGridLayout.PageForAnchor(anchor, count, capacity));
+        }
+    }
+
     public sealed class WidgetPlacementTests
     {
         [Theory]
@@ -228,6 +312,80 @@ namespace BookmarkWall.Host.Tests
                         form.OnOpenRequested(item);
                         Assert.Equal("collapsed", new WidgetStateStore(_paths).State.Display);
                         Assert.Equal("opened", Assert.Single(queue.Commands).Type);
+                    }
+                }
+                catch (Exception error)
+                {
+                    failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            failure?.Throw();
+        }
+
+        [Fact]
+        public void ResizingGridPreservesThePreviouslyVisibleBookmark()
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using (var cache = new FaviconCache(_paths.FaviconDir))
+                    using (var grid = new IconGrid(cache, _paths, new WidgetSettings()))
+                    {
+                        grid.Size = new System.Drawing.Size(400, 261);
+                        var items = Enumerable.Range(0, 135).Select(i => new WidgetIndexItem { Key = i.ToString() }).ToList();
+                        grid.SetItems(items, 3);
+                        Assert.Equal(3, grid.PageIndex);
+                        grid.Size = new System.Drawing.Size(560, 641);
+                        Assert.Equal(5, grid.PageCount);
+                        Assert.Equal(0, grid.PageIndex);
+                        grid.Size = new System.Drawing.Size(400, 261);
+                        Assert.Equal(3, grid.PageIndex);
+                    }
+                }
+                catch (Exception error)
+                {
+                    failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            failure?.Throw();
+        }
+
+        [Fact]
+        public void WidgetKeepsUserSizeWhenSearchAndDataChange()
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var state = new WidgetStateStore(_paths);
+                    var size = new System.Drawing.Size(460, 500);
+                    state.SetBounds(new System.Drawing.Rectangle(100, 100, size.Width, size.Height), false);
+                    var settings = new HostSettings();
+                    var index = new IndexStore(_paths, settings);
+                    using (var cache = new FaviconCache(_paths.FaviconDir))
+                    using (var form = new WidgetForm(index, new CommandQueue(_paths), settings, state, cache, new HostActions()))
+                    {
+                        form.SetDisplay(true, false);
+                        Assert.Equal(size, form.Size);
+                        var search = form.Controls.OfType<System.Windows.Forms.TextBox>().Single();
+                        search.Text = "no matches";
+                        form.RefreshData();
+                        Assert.Equal(size, form.Size);
+                        search.Text = "";
+                        form.RefreshData();
+                        Assert.Equal(size, form.Size);
+                        var restored = new WidgetStateStore(_paths);
+                        Assert.Equal(size.Width, restored.State.Expanded.Width);
+                        Assert.Equal(size.Height, restored.State.Expanded.Height);
                     }
                 }
                 catch (Exception error)

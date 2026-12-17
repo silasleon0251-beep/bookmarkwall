@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -21,11 +21,12 @@ namespace BookmarkWall.Host
         private readonly StringFormat _wrap = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter };
         private List<WidgetIndexItem> _items = new List<WidgetIndexItem>();
         private readonly Dictionary<string, Image> _customIcons = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> _missingCustomIcons = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private int _page;
         private int _hover = -1;
-        private const int Columns = 4;
-        private const int Rows = 2;
-        private const int PageSize = Columns * Rows;
+        private readonly ToolTip _tip = new ToolTip();
+        private WidgetGridLayout _layout = WidgetGridLayout.ForSize(new Size(400, 261));
+        private int _anchor;
 
         public event Action<WidgetIndexItem> OpenRequested;
         public event Action<int> PageChanged;
@@ -44,7 +45,7 @@ namespace BookmarkWall.Host
 
         public int PageCount
         {
-            get { return Math.Max(1, (_items.Count + PageSize - 1) / PageSize); }
+            get { return Math.Max(1, (_items.Count + _layout.Capacity - 1) / _layout.Capacity); }
         }
 
         public int PageIndex
@@ -55,7 +56,9 @@ namespace BookmarkWall.Host
         public void SetItems(List<WidgetIndexItem> items, int page = 0)
         {
             _items = items ?? new List<WidgetIndexItem>();
+            _layout = WidgetGridLayout.ForSize(ClientSize);
             _page = Math.Max(0, Math.Min(PageCount - 1, page));
+            _anchor = _page * _layout.Capacity;
             _hover = -1;
             Invalidate();
         }
@@ -65,6 +68,7 @@ namespace BookmarkWall.Host
             var next = Math.Max(0, Math.Min(PageCount - 1, page));
             if (next == _page) return;
             _page = next;
+            _anchor = _page * _layout.Capacity;
             _hover = -1;
             PageChanged?.Invoke(_page);
             Invalidate();
@@ -75,31 +79,55 @@ namespace BookmarkWall.Host
             Invalidate();
         }
 
+        public void InvalidateCustomIcons()
+        {
+            foreach (var image in _customIcons.Values) image.Dispose();
+            _customIcons.Clear();
+            _missingCustomIcons.Clear();
+            Invalidate();
+        }
+
         private WidgetPalette Palette
         {
             get { return WidgetPalette.Resolve(_settings == null ? "system" : _settings.Theme); }
         }
 
-        private int TileSize
+        private Rectangle Cell(int index)
         {
-            get
+            return _layout.Cell(index % _layout.Columns, index / _layout.Columns);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            var next = WidgetGridLayout.ForSize(ClientSize);
+            var changed = next.Columns != _layout.Columns || next.Rows != _layout.Rows;
+            _layout = next;
+            if (changed && _items != null && _items.Count > 0)
             {
-                if (_settings != null && _settings.IconSize == "small") return 44;
-                if (_settings != null && _settings.IconSize == "large") return 76;
-                return 60;
+                _page = WidgetGridLayout.PageForAnchor(_anchor, _items.Count, _layout.Capacity);
+                _hover = -1;
+                _tip.SetToolTip(this, "");
+                PageChanged?.Invoke(_page);
             }
         }
 
-        private int PageBarHeight { get { return _items.Count > PageSize ? 26 : 8; } }
+        private int IconSize(Rectangle cell)
+        {
+            var scale = _settings?.IconSize == "small" ? 0.40 : _settings?.IconSize == "large" ? 0.68 : 0.56;
+            var size = (int)Math.Min((cell.Width - 8) * scale, cell.Height - 44);
+            return Math.Max(16, Math.Min(76, size));
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             var palette = Palette;
-            g.Clear(palette.Background);
+            using (var background = new SolidBrush(palette.Background))
+                g.FillRectangle(background, e.ClipRectangle);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
             if (_items.Count == 0)
             {
                 using (var brush = new SolidBrush(palette.Muted))
@@ -107,44 +135,39 @@ namespace BookmarkWall.Host
                 return;
             }
 
-            var top = 8;
-            var bottom = Height - PageBarHeight - 4;
-            var cellWidth = Math.Max(40, (Width - 16) / Columns);
-            var cellHeight = Math.Max(50, (bottom - top) / Rows);
-            var tile = TileSize;
-            var first = _page * PageSize;
-            for (var i = 0; i < PageSize && first + i < _items.Count; i++)
+            var first = _page * _layout.Capacity;
+            for (var i = 0; i < _layout.Capacity && first + i < _items.Count; i++)
             {
                 var index = first + i;
-                var col = i % Columns;
-                var row = i / Columns;
-                var cell = new Rectangle(8 + col * cellWidth, top + row * cellHeight, cellWidth, cellHeight);
-                DrawItem(g, palette, _items[index], index, cell, tile, index == _hover);
+                var cell = Cell(i);
+                if (!cell.IntersectsWith(e.ClipRectangle)) continue;
+                DrawItem(g, palette, _items[index], index, cell, IconSize(cell), index == _hover);
             }
-            DrawPageBar(g, palette);
+            if (e.ClipRectangle.Bottom >= Height - WidgetGridLayout.PageBarHeight)
+                DrawPageBar(g, palette);
         }
 
         private void DrawItem(Graphics g, WidgetPalette palette, WidgetIndexItem item, int index, Rectangle cell, int tile, bool hover)
         {
-            if (hover)
-            {
-                using (var path = BookmarkList.RoundRect(new Rectangle(cell.X + 4, cell.Y + 2, cell.Width - 8, cell.Height - 4), 12))
-                using (var brush = new SolidBrush(palette.Hover)) g.FillPath(brush, path);
-            }
-            var contentHeight = tile + 48;
-            var tileTop = cell.Y + Math.Max(4, (cell.Height - contentHeight) / 2);
-            var tileRect = new Rectangle(cell.X + (cell.Width - tile) / 2, tileTop, tile, tile);
-            using (var path = BookmarkList.RoundRect(tileRect, Math.Max(9, tile / 5)))
-            using (var brush = new SolidBrush(palette.Tile))
+            using (var path = BookmarkList.RoundRect(cell, 12))
+            using (var brush = new SolidBrush(hover ? palette.Hover : palette.Background2))
+            using (var pen = new Pen(palette.Border, 1))
             {
                 g.FillPath(brush, path);
-                using (var pen = new Pen(palette.Border, 1)) g.DrawPath(pen, path);
+                g.DrawPath(pen, path);
             }
+            var labelHeight = Math.Min(40, Math.Max(18, cell.Height - tile - 12));
+            var tileTop = cell.Y + Math.Max(4, (cell.Height - tile - labelHeight - 3) / 2);
+            var tileRect = new Rectangle(cell.X + (cell.Width - tile) / 2, tileTop, tile, tile);
+            using (var path = BookmarkList.RoundRect(tileRect, Math.Max(8, tile / 4)))
+            using (var brush = new SolidBrush(palette.Tile))
+                g.FillPath(brush, path);
             var icon = LoadIcon(item);
             if (icon != null)
             {
-                var size = tile - 18;
-                g.DrawImage(icon, new Rectangle(tileRect.X + 9, tileRect.Y + 9, size, size));
+                var inset = Math.Max(5, tile / 6);
+                var size = tile - inset * 2;
+                g.DrawImage(icon, new Rectangle(tileRect.X + inset, tileRect.Y + inset, size, size));
             }
             else
             {
@@ -160,9 +183,10 @@ namespace BookmarkWall.Host
                 using (var brush = new SolidBrush(palette.Accent))
                     g.FillEllipse(brush, new Rectangle(tileRect.Right - 14, tileRect.Y + 3, 11, 11));
             }
-            var labelRect = new Rectangle(cell.X + 2, tileRect.Bottom + 4, cell.Width - 4, Math.Max(18, cell.Bottom - tileRect.Bottom - 4));
-            using (var brush = new SolidBrush(palette.TextSoft))
-                g.DrawString(item.Title ?? item.Domain ?? "", _labelFont, brush, labelRect, _wrap);
+            var labelRect = new Rectangle(cell.X + 4, tileRect.Bottom + 3, cell.Width - 8, labelHeight);
+            TextRenderer.DrawText(g, item.Title ?? item.Domain ?? "", _labelFont, labelRect, palette.Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
         }
 
         private Image LoadIcon(WidgetIndexItem item)
@@ -172,16 +196,18 @@ namespace BookmarkWall.Host
                 try
                 {
                     var path = Path.Combine(_paths.IconDir, Path.GetFileName(item.IconFile));
-                    if (File.Exists(path))
+                    if (_customIcons.TryGetValue(path, out var existing)) return existing;
+                    if ((!_missingCustomIcons.TryGetValue(path, out var retryAt) || DateTime.UtcNow >= retryAt) && File.Exists(path))
                     {
-                        Image existing;
-                        if (!_customIcons.TryGetValue(path, out existing))
-                        {
-                            using (var image = Image.FromFile(path)) existing = new Bitmap(image);
-                            _customIcons[path] = existing;
-                        }
+                        if (_customIcons.Count >= 128) InvalidateCustomIcons();
+                        using (var image = Image.FromFile(path)) existing = new Bitmap(image);
+                        _customIcons[path] = existing;
+                        _missingCustomIcons.Remove(path);
                         return existing;
                     }
+                    if (_missingCustomIcons.Count >= 256) _missingCustomIcons.Clear();
+                    if (!_missingCustomIcons.ContainsKey(path) || DateTime.UtcNow >= _missingCustomIcons[path])
+                        _missingCustomIcons[path] = DateTime.UtcNow.AddSeconds(15);
                 }
                 catch
                 {
@@ -193,8 +219,7 @@ namespace BookmarkWall.Host
 
         private void DrawPageBar(Graphics g, WidgetPalette palette)
         {
-            if (_items.Count <= PageSize) return;
-            var y = Height - 16;
+            var y = Height - 17;
             var left = new Rectangle(10, y - 8, 22, 22);
             var right = new Rectangle(Width - 32, y - 8, 22, 22);
             using (var brush = new SolidBrush(palette.Muted))
@@ -209,15 +234,13 @@ namespace BookmarkWall.Host
 
         private int HitItem(Point point)
         {
-            var top = 8;
-            var bottom = Height - PageBarHeight - 4;
-            var cellWidth = Math.Max(40, (Width - 16) / Columns);
-            var cellHeight = Math.Max(50, (bottom - top) / Rows);
-            var col = (point.X - 8) / cellWidth;
-            var row = (point.Y - top) / cellHeight;
-            if (col < 0 || col >= Columns || row < 0 || row >= Rows) return -1;
-            var index = _page * PageSize + row * Columns + col;
-            return index >= 0 && index < _items.Count ? index : -1;
+            for (var i = 0; i < _layout.Capacity; i++)
+            {
+                if (!Cell(i).Contains(point)) continue;
+                var index = _page * _layout.Capacity + i;
+                return index < _items.Count ? index : -1;
+            }
+            return -1;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -226,8 +249,12 @@ namespace BookmarkWall.Host
             var next = HitItem(e.Location);
             if (next != _hover)
             {
+                var previous = _hover;
                 _hover = next;
-                Invalidate();
+                var item = next >= 0 ? _items[next] : null;
+                _tip.SetToolTip(this, item == null ? "" : (item.Title ?? "") + "\n" + (item.Domain ?? ""));
+                if (previous >= 0) Invalidate(Cell(previous - _page * _layout.Capacity));
+                if (next >= 0) Invalidate(Cell(next - _page * _layout.Capacity));
             }
         }
 
@@ -236,8 +263,10 @@ namespace BookmarkWall.Host
             base.OnMouseLeave(e);
             if (_hover != -1)
             {
+                var previous = _hover;
                 _hover = -1;
-                Invalidate();
+                _tip.SetToolTip(this, "");
+                Invalidate(Cell(previous - _page * _layout.Capacity));
             }
         }
 
@@ -255,7 +284,7 @@ namespace BookmarkWall.Host
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
-            if (_items.Count > PageSize && e.Y >= Height - 30)
+            if (PageCount > 1 && e.Y >= Height - WidgetGridLayout.PageBarHeight)
             {
                 if (e.X < Width / 2 && _page > 0) ChangePage(_page - 1);
                 else if (e.X >= Width / 2 && _page < PageCount - 1) ChangePage(_page + 1);
@@ -273,7 +302,7 @@ namespace BookmarkWall.Host
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (_items.Count <= PageSize) return;
+            if (PageCount <= 1) return;
             var next = _page + (e.Delta < 0 ? 1 : -1);
             next = Math.Max(0, Math.Min(PageCount - 1, next));
             if (next != _page)
@@ -310,6 +339,7 @@ namespace BookmarkWall.Host
         {
             if (disposing)
             {
+                _tip.Dispose();
                 _labelFont.Dispose();
                 _smallFont.Dispose();
                 _fallbackFont.Dispose();
@@ -317,6 +347,7 @@ namespace BookmarkWall.Host
                 _wrap.Dispose();
                 foreach (var image in _customIcons.Values) image.Dispose();
                 _customIcons.Clear();
+                _missingCustomIcons.Clear();
             }
             base.Dispose(disposing);
         }

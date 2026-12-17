@@ -69,9 +69,24 @@ namespace BookmarkWall.Host
 
         public List<WidgetIndexItem> Preview(IList<WidgetIndexItem> items)
         {
-            if (IsEmpty) return items as List<WidgetIndexItem> ?? items.ToList();
-            var copy = items.Select(item => item.CloneForDisplay()).ToList();
-            ApplyTo(copy);
+            List<WidgetCommand> commands;
+            lock (_gate) commands = _data.Commands.ToList();
+            if (commands.Count == 0) return items as List<WidgetIndexItem> ?? items.ToList();
+            var keys = new HashSet<string>(commands.Where(c => c.Key != null).Select(c => c.Key));
+            var changed = new Dictionary<string, WidgetIndexItem>();
+            var copy = new List<WidgetIndexItem>(items.Count);
+            foreach (var item in items)
+            {
+                if (item.Key != null && keys.Contains(item.Key) && !changed.ContainsKey(item.Key))
+                {
+                    var clone = item.CloneForDisplay();
+                    changed[item.Key] = clone;
+                    copy.Add(clone);
+                }
+                else copy.Add(item);
+            }
+            foreach (var command in commands)
+                if (command.Key != null && changed.TryGetValue(command.Key, out var item)) ApplyCommand(item, command);
             return copy;
         }
 
@@ -90,17 +105,22 @@ namespace BookmarkWall.Host
             {
                 var item = items.FirstOrDefault(i => i.Key == command.Key);
                 if (item == null) continue;
-                switch (command.Type)
-                {
-                    case "pin": item.Pinned = true; break;
-                    case "unpin": item.Pinned = false; break;
-                    case "hide": item.Hidden = true; break;
-                    case "unhide": item.Hidden = false; break;
-                    case "opened":
-                        item.OpenCount++;
-                        item.LastOpenedAt = command.CreatedAt;
-                        break;
-                }
+                ApplyCommand(item, command);
+            }
+        }
+
+        private static void ApplyCommand(WidgetIndexItem item, WidgetCommand command)
+        {
+            switch (command.Type)
+            {
+                case "pin": item.Pinned = true; break;
+                case "unpin": item.Pinned = false; break;
+                case "hide": item.Hidden = true; break;
+                case "unhide": item.Hidden = false; break;
+                case "opened":
+                    item.OpenCount++;
+                    item.LastOpenedAt = command.CreatedAt;
+                    break;
             }
         }
 

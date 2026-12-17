@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
@@ -21,6 +22,9 @@ namespace BookmarkWall.Host
         public bool IsInteracting => _dragging || Capture || (_activeMenu != null && _activeMenu.Visible);
         private Point _dragStart;
         private Point _formStart;
+        private List<WidgetIndexItem> _preview = new List<WidgetIndexItem>();
+        private int _count;
+        private bool _previewDirty = true;
 
         public CapsuleForm(
             IndexStore index,
@@ -74,14 +78,16 @@ namespace BookmarkWall.Host
 
         public void ApplySettings()
         {
-            TopMost = _settings.Widget.AlwaysOnTop;
-            Opacity = Math.Max(0.6, Math.Min(1, _settings.Widget.Opacity));
+            if (TopMost != _settings.Widget.AlwaysOnTop) TopMost = _settings.Widget.AlwaysOnTop;
+            var opacity = Math.Max(0.6, Math.Min(1, _settings.Widget.Opacity));
+            if (Math.Abs(Opacity - opacity) > 0.001) Opacity = opacity;
             BackColor = WidgetPalette.Resolve(_settings.Widget.Theme).Background;
             if (_state.State.CollapsedStyle != _settings.Widget.CollapsedStyle) _state.SetStyle(_settings.Widget.CollapsedStyle);
             var rect = _state.State.Collapsed;
             MinimumSize = new Size(rect.Width, rect.Height);
             MaximumSize = new Size(rect.Width, rect.Height);
-            Bounds = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height);
+            var bounds = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height);
+            if (Bounds != bounds) Bounds = bounds;
             Invalidate();
         }
 
@@ -112,20 +118,19 @@ namespace BookmarkWall.Host
                 g.FillPath(brush, path);
                 using (var pen = new Pen(palette.Border, 1)) g.DrawPath(pen, path);
             }
+            EnsurePreview();
             if (_state.State.CollapsedStyle == "icon") DrawIcon(g, palette);
             else DrawCapsule(g, palette);
         }
 
         private void DrawCapsule(Graphics g, WidgetPalette palette)
         {
-            var items = _index.Query("pinned", "all", null, "", false).Take(4).ToList();
-            if (items.Count == 0) items = _index.Query("recent", "all", null, "", false).Take(4).ToList();
             using (var brush = new LinearGradientBrush(new Rectangle(14, 14, 16, 16), palette.Accent, palette.Accent2, 45f))
             {
                 g.FillEllipse(brush, new Rectangle(14, 14, 16, 16));
             }
             var x = 38;
-            foreach (var item in items.Take(3))
+            foreach (var item in _preview)
             {
                 using (var brush = new SolidBrush(palette.Tile))
                 using (var path = BookmarkList.RoundRect(new Rectangle(x, 10, 24, 24), 6))
@@ -136,7 +141,7 @@ namespace BookmarkWall.Host
                 if (icon != null) g.DrawImage(icon, x + 4, 14, 16, 16);
                 x += 26;
             }
-            var count = _index.Index.Items.Count(i => !i.Hidden);
+            var count = _count;
             using (var brush = new SolidBrush(palette.Muted))
             using (var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             {
@@ -147,7 +152,7 @@ namespace BookmarkWall.Host
 
         private void DrawIcon(Graphics g, WidgetPalette palette)
         {
-            var item = _index.Query("pinned", "all", null, "", false).FirstOrDefault();
+            var item = _preview.FirstOrDefault();
             using (var brush = new SolidBrush(palette.Tile))
             using (var path = BookmarkList.RoundRect(new Rectangle(8, 8, 40, 40), 10))
             {
@@ -164,7 +169,7 @@ namespace BookmarkWall.Host
                         g.DrawString("书", _arrowFont, brush, new RectangleF(8, 8, 40, 40), format);
                 }
             }
-            var count = _index.Index.Items.Count(i => !i.Hidden);
+            var count = _count;
             using (var brush = new SolidBrush(palette.Accent))
             {
                 g.FillEllipse(brush, new Rectangle(Width - 25, Height - 24, 19, 19));
@@ -246,7 +251,16 @@ namespace BookmarkWall.Host
                 BeginInvoke(new Action(OnIndexChanged));
                 return;
             }
-            Invalidate();
+            _previewDirty = true;
+            if (Visible) Invalidate();
+        }
+
+        private void EnsurePreview()
+        {
+            if (!_previewDirty) return;
+            _previewDirty = false;
+            _preview = _index.Query("pinned", "all", null, "", false).Take(3).ToList();
+            _count = _index.Index.Items.Count(i => !i.Hidden);
         }
 
         protected override void Dispose(bool disposing)

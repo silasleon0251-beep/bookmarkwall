@@ -1,11 +1,15 @@
 using System;
 using System.Drawing;
+using System.Collections.Generic;
 using Microsoft.Win32;
 
 namespace BookmarkWall.Host
 {
     internal sealed class WidgetPalette
     {
+        private static readonly Dictionary<string, WidgetPalette> Palettes = new Dictionary<string, WidgetPalette>();
+        private static bool? _systemLight;
+        private static readonly object Gate = new object();
         public Color Background { get; set; }
         public Color Background2 { get; set; }
         public Color Text { get; set; }
@@ -20,7 +24,30 @@ namespace BookmarkWall.Host
 
         public static WidgetPalette Resolve(string theme)
         {
-            if (theme == "system") theme = SystemIsLight() ? "light" : "dark";
+            lock (Gate)
+            {
+                if (theme == "system")
+                {
+                    if (!_systemLight.HasValue) _systemLight = SystemIsLight();
+                    theme = _systemLight.Value ? "light" : "dark";
+                }
+                theme = theme ?? "dark";
+                if (!Palettes.TryGetValue(theme, out var palette))
+                {
+                    palette = Create(theme);
+                    Palettes[theme] = palette;
+                }
+                return palette;
+            }
+        }
+
+        public static void InvalidateSystemTheme()
+        {
+            lock (Gate) _systemLight = null;
+        }
+
+        private static WidgetPalette Create(string theme)
+        {
             var p = new WidgetPalette();
             switch (theme)
             {

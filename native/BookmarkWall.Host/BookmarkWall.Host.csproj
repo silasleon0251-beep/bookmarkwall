@@ -8,10 +8,10 @@
     <Prefer32Bit>false</Prefer32Bit>
     <AssemblyName>BookmarkWall.Host</AssemblyName>
     <RootNamespace>BookmarkWall.Host</RootNamespace>
-    <Version>0.5.3</Version>
-    <FileVersion>0.5.3.0</FileVersion>
-    <AssemblyVersion>0.5.3.0</AssemblyVersion>
-    <InformationalVersion>0.5.3</InformationalVersion>
+    <Version>0.5.6</Version>
+    <FileVersion>0.5.6.0</FileVersion>
+    <AssemblyVersion>0.5.6.0</AssemblyVersion>
+    <InformationalVersion>0.5.6</InformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\build\icon.ico</ApplicationIcon>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>

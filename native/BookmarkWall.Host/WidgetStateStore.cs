@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -29,10 +29,10 @@ namespace BookmarkWall.Host
             get { return State.Display == "collapsed" ? State.Collapsed : State.Expanded; }
         }
 
-        public void SetDisplay(string display)
+        public void SetDisplay(string display, bool persist = true)
         {
             State.Display = display == "collapsed" ? "collapsed" : "expanded";
-            Save();
+            if (persist) Save();
         }
 
         public void SetStyle(string style)
@@ -46,13 +46,13 @@ namespace BookmarkWall.Host
             Save();
         }
 
-        public void SetBounds(Rectangle bounds, bool collapsed)
+        public void SetBounds(Rectangle bounds, bool collapsed, bool persist = true)
         {
             var rect = new RectState { X = bounds.X, Y = bounds.Y, Width = bounds.Width, Height = bounds.Height };
             if (collapsed) State.Collapsed = rect;
             else State.Expanded = rect;
             ClampAll();
-            Save();
+            if (persist) Save();
         }
 
         public void Save()
@@ -92,10 +92,12 @@ namespace BookmarkWall.Host
             return rect;
         }
 
+        internal static readonly Size DefaultExpandedSize = new Size(400, 420);
+
         private static RectState DefaultExpanded()
         {
             var area = Screen.PrimaryScreen.WorkingArea;
-            return new RectState { Width = 360, Height = 520, X = area.Right - 384, Y = area.Bottom - 544 };
+            return new RectState { Width = DefaultExpandedSize.Width, Height = DefaultExpandedSize.Height, X = area.Right - DefaultExpandedSize.Width - 24, Y = area.Bottom - DefaultExpandedSize.Height - 24 };
         }
 
         private static RectState DefaultCollapsed(string style)

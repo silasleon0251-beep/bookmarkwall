@@ -43,6 +43,8 @@ namespace BookmarkWall.Host
         private readonly ComboBox _filterBox;
         private readonly IconGrid _list;
         private readonly Label _status;
+        private readonly WidgetButton[] _viewButtons;
+        private readonly WidgetButton _scopeButton;
         private readonly Button _collapseButton;
         private readonly Button _pinButton;
         private readonly Button _mainButton;
@@ -57,8 +59,12 @@ namespace BookmarkWall.Host
         private bool _changing;
         private bool _dragging;
         private bool _dragMoved;
+        private bool _sizing;
+        private bool _dataDirty;
         private ContextMenuStrip _activeMenu;
-        public bool IsInteracting => _dragging || Capture || _viewBox.DroppedDown || _filterBox.DroppedDown || (_activeMenu != null && _activeMenu.Visible);
+        private ScopePickerForm _scopePicker;
+        public bool IsInteracting => _dragging || Capture || (_activeMenu != null && _activeMenu.Visible) ||
+            (_scopePicker != null && !_scopePicker.IsDisposed && _scopePicker.Visible);
         private Point _dragStart;
         private Point _formStart;
         private string _view;
@@ -140,10 +146,11 @@ namespace BookmarkWall.Host
                 var selected = _viewBox.SelectedItem as ViewOption;
                 if (selected == null) return;
                 _view = selected.Id;
+                UpdateNavigation();
                 _state.State.Page = 0;
                 RefreshData();
             };
-            Controls.Add(_viewBox);
+            _viewBox.Visible = false;
 
             _filterBox = new ComboBox
             {
@@ -160,12 +167,33 @@ namespace BookmarkWall.Host
                 var option = _filterBox.SelectedItem as FilterOption;
                 if (option == null) return;
                 _filterKind = option.Kind;
+                UpdateNavigation();
                 _filterId = option.Id;
                 _includeHidden = option.Kind == "hidden";
                 _state.State.Page = 0;
                 RefreshData();
             };
-            Controls.Add(_filterBox);
+            _filterBox.Visible = false;
+
+            _viewButtons = new WidgetButton[4];
+            var viewLabels = new[] { "置顶", "最近", "常用", "全部" };
+            for (var i = 0; i < _viewButtons.Length; i++)
+            {
+                var indexOfView = i == 1 ? 1 : i == 2 ? 2 : i == 3 ? 3 : 0;
+                var button = new WidgetButton(() => WidgetPalette.Resolve(_settings.Widget.Theme))
+                {
+                    Text = viewLabels[i], Font = new Font("Segoe UI", 9f), TabStop = true
+                };
+                button.Click += (_, __) => _viewBox.SelectedIndex = indexOfView;
+                _viewButtons[i] = button;
+                Controls.Add(button);
+            }
+            _scopeButton = new WidgetButton(() => WidgetPalette.Resolve(_settings.Widget.Theme))
+            {
+                Text = "全部范围 ▾", Font = new Font("Segoe UI", 9f), TabStop = true
+            };
+            _scopeButton.Click += (_, __) => ShowScopeMenu();
+            Controls.Add(_scopeButton);
 
             _list = new IconGrid(favicons, index.Paths, settings.Widget);
             _list.OpenRequested += OnOpenRequested;
@@ -225,7 +253,9 @@ namespace BookmarkWall.Host
             _stateTimer.Tick += (_, __) =>
             {
                 _stateTimer.Stop();
-                SaveBounds();
+                if (_sizing || _dragging || !Visible) return;
+                if (!_changing) _state.SetBounds(Bounds, !_expanded, false);
+                _state.Save();
             };
 
             _index.Changed += OnIndexChanged;
@@ -353,9 +383,10 @@ namespace BookmarkWall.Host
 
                 if (expanded)
                 {
-                    MinimumSize = new Size(320, 360);
-                    MaximumSize = new Size(560, 800);
-                    Bounds = ToRectangle(_state.State.Expanded);
+                    if (MinimumSize != new Size(320, 360)) MinimumSize = new Size(320, 360);
+                    if (MaximumSize != new Size(560, 800)) MaximumSize = new Size(560, 800);
+                    var bounds = ToRectangle(_state.State.Expanded);
+                    if (Bounds != bounds) Bounds = bounds;
                 }
                 else
                 {
@@ -380,6 +411,7 @@ namespace BookmarkWall.Host
 
         public void RefreshData()
         {
+            _dataDirty = false;
             var items = _index.Query(_view, _filterKind, _filterId, _search.Text, _includeHidden, _commands);
             if (_filterKind == "hidden")
             {
@@ -403,6 +435,16 @@ namespace BookmarkWall.Host
             Invalidate();
         }
 
+        public void RefreshIfDirty()
+        {
+            if (_dataDirty)
+            {
+                _list.InvalidateCustomIcons();
+                BuildFilters();
+                RefreshData();
+            }
+        }
+
         public void BuildFilters()
         {
             var previous = _filterBox.SelectedItem as FilterOption;
@@ -415,15 +457,15 @@ namespace BookmarkWall.Host
                     new FilterOption { Kind = "hidden", Id = null, Label = "已隐藏" }
                 };
                 var tags = _index.Index.Items.SelectMany(i => i.Tags ?? new List<string>())
-                    .Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(t => t).Take(40);
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(t => t);
                 foreach (var tag in tags) options.Add(new FilterOption { Kind = "tag", Id = tag, Label = "标签：" + tag });
-                foreach (var folder in _index.Index.Folders.OrderBy(f => f.Name).Take(40))
+                foreach (var folder in _index.Index.Folders.OrderBy(f => f.Name))
                 {
                     options.Add(new FilterOption
                     {
                         Kind = "folder",
                         Id = string.Join(" / ", folder.Path ?? new List<string>()),
-                        Label = "文件夹：" + folder.Name
+                        Label = "文件夹：" + (folder.Path != null && folder.Path.Count > 0 ? string.Join(" / ", folder.Path) : folder.Name)
                     });
                 }
                 foreach (var collection in _index.Index.Collections)
@@ -449,6 +491,7 @@ namespace BookmarkWall.Host
                 _filterKind = options[selected].Kind;
                 _filterId = options[selected].Id;
                 _includeHidden = _filterKind == "hidden";
+                UpdateNavigation();
             }
             finally
             {
@@ -456,19 +499,60 @@ namespace BookmarkWall.Host
             }
         }
 
+        private void UpdateNavigation()
+        {
+            if (_viewButtons == null || _scopeButton == null) return;
+            foreach (var button in _viewButtons)
+                button.Selected = button.Text == (_view == "pinned" ? "置顶" : _view == "recent" ? "最近" : _view == "frequent" ? "常用" : "全部");
+            var option = _filterBox.SelectedItem as FilterOption;
+            _scopeButton.Text = (option == null ? "全部范围" : option.Label) + " ▾";
+        }
+
+        private void ShowScopeMenu()
+        {
+            if (_scopePicker != null && !_scopePicker.IsDisposed)
+            {
+                _scopePicker.Close();
+                return;
+            }
+            var options = _filterBox.Items.Cast<FilterOption>().ToList();
+            var picker = new ScopePickerForm(options, _filterBox.SelectedItem as FilterOption,
+                () => WidgetPalette.Resolve(_settings.Widget.Theme));
+            _scopePicker = picker;
+            picker.TopMost = TopMost;
+            picker.Picked += option =>
+            {
+                var index = _filterBox.Items.Cast<FilterOption>().ToList()
+                    .FindIndex(candidate => candidate.Kind == option.Kind && candidate.Id == option.Id);
+                if (index >= 0) _filterBox.SelectedIndex = index;
+            };
+            picker.FormClosed += (_, __) => { if (_scopePicker == picker) _scopePicker = null; };
+            var anchor = _scopeButton.RectangleToScreen(_scopeButton.ClientRectangle);
+            var area = Screen.FromRectangle(anchor).WorkingArea;
+            picker.FitToArea(area);
+            var x = Math.Max(area.Left, Math.Min(area.Right - picker.Width, anchor.Left));
+            var y = anchor.Bottom + 4;
+            if (y + picker.Height > area.Bottom) y = anchor.Top - picker.Height - 4;
+            y = Math.Max(area.Top, Math.Min(area.Bottom - picker.Height, y));
+            picker.Location = new Point(x, y);
+            picker.Show(this);
+        }
+
         private void LayoutChildren()
         {
             if (!_expanded) return;
             var width = ClientSize.Width;
             var height = ClientSize.Height;
-            var y = 72;
-            _search.SetBounds(12, y, width - 24, 26);
-            y += 32;
-            _viewBox.SetBounds(12, y, 100, 25);
-            _filterBox.SetBounds(118, y, width - 130, 25);
-            y += 31;
-            _list.SetBounds(0, y, width, Math.Max(40, height - y - 28));
-            _status.SetBounds(12, height - 26, width - 24, 20);
+            _search.SetBounds(23, 64, width - 46, 22);
+            var x = 12;
+            foreach (var button in _viewButtons)
+            {
+                button.SetBounds(x, 96, 42, 27);
+                x += 44;
+            }
+            _scopeButton.SetBounds(x + 4, 96, Math.Max(75, width - x - 16), 27);
+            _list.SetBounds(0, 131, width, Math.Max(40, height - 159));
+            _status.SetBounds(14, height - 25, width - 28, 19);
             var buttonX = width - 153;
             _settingsButton.SetBounds(buttonX, 9, 26, 26);
             _pinButton.SetBounds(buttonX + 28, 9, 26, 26);
@@ -481,18 +565,41 @@ namespace BookmarkWall.Host
         {
             base.OnResize(e);
             LayoutChildren();
-            if (!_changing && _expanded)
+            if (!_changing && !_sizing && _expanded && _stateTimer != null)
             {
                 _stateTimer.Stop();
                 _stateTimer.Start();
             }
-            Invalidate();
+        }
+
+        protected override void OnResizeBegin(EventArgs e)
+        {
+            base.OnResizeBegin(e);
+            _sizing = true;
+            _stateTimer?.Stop();
+        }
+
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            base.OnResizeEnd(e);
+            _sizing = false;
+            if (!_changing && Visible) SaveBounds();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (!Visible)
+            {
+                _stateTimer?.Stop();
+                if (_scopePicker != null && !_scopePicker.IsDisposed) _scopePicker.Close();
+            }
         }
 
         protected override void OnMove(EventArgs e)
         {
             base.OnMove(e);
-            if (!_changing)
+            if (!_changing && !_dragging && !_sizing && _stateTimer != null)
             {
                 _stateTimer.Stop();
                 _stateTimer.Start();
@@ -536,13 +643,23 @@ namespace BookmarkWall.Host
             using (var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             {
                 g.DrawString("书签小组件", _titleFont, brush, new RectangleF(28, 8, Width - 189, 28), format);
-                using (var label = new SolidBrush(palette.TextSoft))
-                    g.DrawString("搜索书签", _smallFont, label, new RectangleF(12, 51, 145, 17), format);
+            }
+            using (var shape = BookmarkList.RoundRect(new Rectangle(12, 54, Width - 24, 36), 10))
+            using (var fill = new SolidBrush(palette.Background2))
+            using (var border = new Pen(palette.Border))
+            {
+                g.FillPath(fill, shape);
+                g.DrawPath(border, shape);
             }
             using (var pen = new Pen(Color.FromArgb(64, palette.Border), 1))
             {
                 g.DrawLine(pen, 0, HeaderHeight, Width, HeaderHeight);
                 g.DrawLine(pen, 0, Height - 28, Width, Height - 28);
+            }
+            using (var pen = new Pen(palette.Muted, 1))
+            {
+                g.DrawLine(pen, Width - 13, Height - 5, Width - 5, Height - 13);
+                g.DrawLine(pen, Width - 9, Height - 5, Width - 5, Height - 9);
             }
         }
 
@@ -706,6 +823,12 @@ namespace BookmarkWall.Host
                 BeginInvoke(new Action(OnIndexChanged));
                 return;
             }
+            if (!Visible)
+            {
+                _dataDirty = true;
+                return;
+            }
+            _list.InvalidateCustomIcons();
             BuildFilters();
             RefreshData();
         }
@@ -764,6 +887,13 @@ namespace BookmarkWall.Host
                 if (_actions.CollapseWidget != null) _actions.CollapseWidget();
                 else SetDisplay(false, true);
             });
+            menu.Items.Add("恢复默认窗口大小", null, (_, __) =>
+            {
+                var bounds = Bounds;
+                bounds.Size = WidgetStateStore.DefaultExpandedSize;
+                Bounds = WidgetPlacement.ResizeFrom(Bounds, bounds.Size);
+                SaveBounds();
+            });
             menu.Items.Add("快速搜索", null, (_, __) => { if (_actions.OpenQuick != null) _actions.OpenQuick(); });
             menu.Items.Add("打开完整书签墙", null, (_, __) => { if (_actions.OpenMain != null) _actions.OpenMain(); });
             menu.Items.Add(new ToolStripSeparator());
@@ -787,8 +917,9 @@ namespace BookmarkWall.Host
         private Button MakeHeaderButton(string text, string tooltip, EventHandler onClick)
         {
             var palette = WidgetPalette.Resolve(_settings.Widget.Theme);
-            var button = new Button
+            var button = new WidgetButton(() => WidgetPalette.Resolve(_settings.Widget.Theme))
             {
+                Quiet = true,
                 Text = text,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = palette.Background,
@@ -816,6 +947,11 @@ namespace BookmarkWall.Host
                 var screen = new Point((short)(m.LParam.ToInt32() & 0xFFFF), (short)((m.LParam.ToInt32() >> 16) & 0xFFFF));
                 var client = PointToClient(screen);
                 const int grip = 6;
+                if (client.X >= ClientSize.Width - 16 && client.Y >= ClientSize.Height - 16)
+                {
+                    m.Result = new IntPtr(NativeMethods.HTBOTTOMRIGHT);
+                    return;
+                }
                 var left = client.X <= grip;
                 var right = client.X >= ClientSize.Width - grip;
                 var top = client.Y <= grip;
@@ -837,8 +973,11 @@ namespace BookmarkWall.Host
             if (disposing)
             {
                 _index.Changed -= OnIndexChanged;
+                if (_scopePicker != null && !_scopePicker.IsDisposed) _scopePicker.Close();
                 _searchTimer.Dispose();
                 _stateTimer.Dispose();
+                _viewBox.Dispose();
+                _filterBox.Dispose();
                 _titleFont.Dispose();
                 _smallFont.Dispose();
                 _arrowFont.Dispose();

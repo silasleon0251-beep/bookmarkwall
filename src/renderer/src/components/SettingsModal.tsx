@@ -681,7 +681,7 @@ export default function SettingsModal({
           <option value="paper">纸感</option>
         </select>
       </Row>
-      <Row title="小组件图标大小" description="4 列 × 2 行图标网格的图标尺寸">
+      <Row title="小组件图标大小" description="随窗口大小调整的图标网格尺寸">
         <div className="segmented">
           {(['small', 'medium', 'large'] as const).map((size) => (
             <button

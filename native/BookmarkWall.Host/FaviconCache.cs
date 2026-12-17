@@ -11,6 +11,7 @@ namespace BookmarkWall.Host
         private readonly string _directory;
         private readonly Dictionary<string, Image> _cache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
         private readonly Queue<string> _order = new Queue<string>();
+        private readonly Dictionary<string, DateTime> _missing = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private const int MaxItems = 160;
 
         public FaviconCache(string directory)
@@ -20,9 +21,10 @@ namespace BookmarkWall.Host
 
         public Image Get(string faviconKey)
         {
-            if (string.IsNullOrWhiteSpace(faviconKey)) return null;
+            if (string.IsNullOrWhiteSpace(faviconKey) || Path.GetFileName(faviconKey) != faviconKey) return null;
             Image cached;
             if (_cache.TryGetValue(faviconKey, out cached)) return cached;
+            if (_missing.TryGetValue(faviconKey, out var retryAt) && DateTime.UtcNow < retryAt) return null;
             try
             {
                 var candidates = new[] { ".png", ".ico", ".gif", ".jpg", ".jpeg" };
@@ -35,6 +37,7 @@ namespace BookmarkWall.Host
                     {
                         var copy = new Bitmap(image);
                         _cache[faviconKey] = copy;
+                        _missing.Remove(faviconKey);
                         _order.Enqueue(faviconKey);
                         Trim();
                         return copy;
@@ -45,6 +48,8 @@ namespace BookmarkWall.Host
             {
                 /* corrupt icon */
             }
+            if (_missing.Count >= 512) _missing.Clear();
+            _missing[faviconKey] = DateTime.UtcNow.AddSeconds(15);
             return null;
         }
 
@@ -66,6 +71,7 @@ namespace BookmarkWall.Host
         {
             foreach (var image in _cache.Values) image.Dispose();
             _cache.Clear();
+            _missing.Clear();
         }
     }
 }
